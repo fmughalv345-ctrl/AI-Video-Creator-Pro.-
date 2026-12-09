@@ -397,29 +397,32 @@ of about 60 to 90 seconds. Return only narration text, no headings or notes.
         throw Exception('FFmpeg ویڈیو نہیں بنا سکا: $details');
       }
       final output = File(outputPath);
-      if (!await output.exists() || await output.length() == 0) {
-        throw Exception('MP4 فائل نہیں بنی۔');
-      try {
+
+if (!await output.exists() || await output.length() == 0) {
+  throw Exception('MP4 فائل نہیں بنی۔');
+}
+
+String galleryMessage = '';
+
+try {
   await FileSaver.instance.saveToGallery(
-    name: 'AI_Video_$stamp',
+    name: 'AI_Video_${DateTime.now().millisecondsSinceEpoch}',
     file: output,
     fileExtension: 'mp4',
     mimeType: MimeType.mp4,
     album: 'AI Video Creator Pro',
   );
-  if (mounted) {
-    setState(() => status = 'ویڈیو Gallery میں محفوظ ہوگئی!');
-  }
+  galleryMessage = 'Gallery میں بھی محفوظ ہوگئی!';
 } catch (e) {
-  if (mounted) {
-    setState(() => status = 'ویڈیو بنی، مگر Gallery میں محفوظ نہیں ہوئی: $e');
-  }
+  galleryMessage = 'Gallery میں محفوظ نہیں ہوئی: $e';
 }
-      }
-      if (mounted) setState(() {
-        exportedVideo = output;
-        status = 'ویڈیو کامیابی سے تیار ہوگئی!';
-      });
+
+if (mounted) {
+  setState(() {
+    exportedVideo = output;
+    status = 'ویڈیو کامیابی سے تیار ہوگئی! $galleryMessage';
+  });
+}
     } catch (e) {
       if (mounted) setState(() => status = 'ویڈیو بنانے میں مسئلہ: $e');
     } finally {
