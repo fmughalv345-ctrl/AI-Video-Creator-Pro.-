@@ -399,6 +399,22 @@ of about 60 to 90 seconds. Return only narration text, no headings or notes.
       final output = File(outputPath);
       if (!await output.exists() || await output.length() == 0) {
         throw Exception('MP4 فائل نہیں بنی۔');
+      try {
+  await FileSaver.instance.saveToGallery(
+    name: 'AI_Video_$stamp',
+    file: output,
+    fileExtension: 'mp4',
+    mimeType: MimeType.mp4,
+    album: 'AI Video Creator Pro',
+  );
+  if (mounted) {
+    setState(() => status = 'ویڈیو Gallery میں محفوظ ہوگئی!');
+  }
+} catch (e) {
+  if (mounted) {
+    setState(() => status = 'ویڈیو بنی، مگر Gallery میں محفوظ نہیں ہوئی: $e');
+  }
+}
       }
       if (mounted) setState(() {
         exportedVideo = output;
