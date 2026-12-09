@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "396514411504",
+    "project_id": "ai-video-creator-pro-484f1",
+    "storage_bucket": "ai-video-creator-pro-484f1.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:396514411504:android:02e8aff01dfaa24d6c9335",
+        "android_client_info": {
+          "package_name": "com.example.ai_video_creator_pro"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyD0kDrTo57hESrtI1F-rA5MHhX-0WuLHU8"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
