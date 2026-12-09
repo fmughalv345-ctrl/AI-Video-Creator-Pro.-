@@ -12,6 +12,7 @@ dependencies:
     sdk: flutter
 
   file_picker: ^10.3.10
+  file_saver: ^0.7.0
   video_player: ^2.9.2
   firebase_core: ^4.15.2
   firebase_ai: ^4.0.0
