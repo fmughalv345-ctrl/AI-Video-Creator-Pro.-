@@ -1,4 +1,5 @@
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -21,50 +22,38 @@ Future<void> main() async {
 
 class CreatorApp extends StatelessWidget {
   const CreatorApp({super.key});
-
   @override
-  Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'AI Video Creator Pro',
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFF4657D8),
+  Widget build(BuildContext context) => MaterialApp(
+        title: 'AI Video Creator Pro',
+        debugShowCheckedModeBanner: false,
+        theme: ThemeData(
+          colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF4657D8)),
+          useMaterial3: true,
         ),
-        useMaterial3: true,
-      ),
-      home: const HomePage(),
-    );
-  }
+        home: const HomePage(),
+      );
 }
 
-class StockVideo {
+class StockAsset {
   final int id;
-  final String preview;
-  final String download;
-
-  StockVideo({
-    required this.id,
-    required this.preview,
-    required this.download,
-  });
+  final String kind;
+  final String url;
+  StockAsset(this.id, this.kind, this.url);
 }
 
 class HomePage extends StatefulWidget {
   const HomePage({super.key});
-
   @override
   State<HomePage> createState() => _HomePageState();
 }
 
 class _HomePageState extends State<HomePage> {
   final FlutterTts tts = FlutterTts();
-
   final apiController = TextEditingController();
   final searchController = TextEditingController();
   final scriptController = TextEditingController();
 
-  final languages = <String, String>{
+  final Map<String, String> languages = const {
     'English': 'en-US',
     'اردو': 'ur-PK',
     'हिन्दी': 'hi-IN',
@@ -72,14 +61,16 @@ class _HomePageState extends State<HomePage> {
   };
 
   String language = 'English';
+  String videoSource = 'gallery';
+  String scriptSource = 'analysis';
+  String searchKind = 'video';
   String status = 'اپنا کام شروع کریں۔';
 
-  File? sourceVideo;
+  File? analysisVideo;
   File? selectedVisual;
   File? musicFile;
   File? exportedVideo;
-
-  List<StockVideo> stockVideos = [];
+  List<StockAsset> stockAssets = [];
 
   bool analyzing = false;
   bool searching = false;
@@ -90,399 +81,332 @@ class _HomePageState extends State<HomePage> {
   @override
   void initState() {
     super.initState();
+    _setupTts();
     loadSettings();
+  }
+
+  Future<void> _setupTts() async {
+    try {
+      await tts.awaitSynthCompletion(true);
+      await tts.setSpeechRate(0.48);
+      await tts.setVolume(1.0);
+      tts.setStartHandler(() {
+        if (mounted) setState(() => speaking = true);
+      });
+      tts.setCompletionHandler(() {
+        if (mounted) setState(() => speaking = false);
+      });
+      tts.setErrorHandler((message) {
+        if (mounted) setState(() {
+          speaking = false;
+          status = 'TTS مسئلہ: $message';
+        });
+      });
+    } catch (_) {}
   }
 
   Future<void> loadSettings() async {
     final prefs = await SharedPreferences.getInstance();
-    apiController.text = prefs.getString('pixabay_api_key') ?? '';
+    if (mounted) apiController.text = prefs.getString('pixabay_api_key') ?? '';
   }
 
   Future<void> saveSettings() async {
-    final key = apiController.text.trim();
-
-    if (key.isEmpty) {
-      setState(() => status = 'Pixabay API Key درج کریں۔');
-      return;
-    }
-
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('pixabay_api_key', key);
-
-    setState(() => status = 'Pixabay API Key محفوظ ہوگئی۔');
+    await prefs.setString('pixabay_api_key', apiController.text.trim());
+    if (mounted) setState(() => status = 'Pixabay API Key محفوظ ہوگئی۔');
   }
 
-  Future<void> chooseSourceVideo() async {
-    final result = await FilePicker.platform.pickFiles(
-      type: FileType.video,
-      allowMultiple: false,
-    );
-
-    if (result == null || result.files.single.path == null) return;
-
-    setState(() {
-      sourceVideo = File(result.files.single.path!);
-      status = 'تجزیے کے لیے ویڈیو منتخب ہوگئی۔';
-    });
+  Future<File?> pickFile(FileType type, String message) async {
+    try {
+      final result = await FilePicker.platform.pickFiles(
+        type: type,
+        allowMultiple: false,
+        withData: false,
+      );
+      if (result == null || result.files.single.path == null) return null;
+      final file = File(result.files.single.path!);
+      if (!await file.exists()) throw Exception('فائل دستیاب نہیں۔');
+      if (mounted) setState(() => status = message);
+      return file;
+    } catch (e) {
+      if (mounted) setState(() => status = 'فائل منتخب کرنے میں مسئلہ: $e');
+      return null;
+    }
   }
 
-  Future<void> chooseVisual() async {
-    final result = await FilePicker.platform.pickFiles(
-      type: FileType.media,
-      allowMultiple: false,
-    );
+  Future<void> chooseAnalysisVideo() async {
+    final f = await pickFile(FileType.video, 'تجزیے کے لیے ویڈیو منتخب ہوگئی۔');
+    if (f != null && mounted) setState(() => analysisVideo = f);
+  }
 
-    if (result == null || result.files.single.path == null) return;
-
-    setState(() {
-      selectedVisual = File(result.files.single.path!);
-      status = 'موبائل کی فوٹیج منتخب ہوگئی۔';
-    });
+  Future<void> chooseGalleryVisual() async {
+    final f = await pickFile(FileType.media, 'Gallery کی تصویر یا ویڈیو منتخب ہوگئی۔');
+    if (f != null && mounted) setState(() => selectedVisual = f);
   }
 
   Future<void> chooseMusic() async {
-    final result = await FilePicker.platform.pickFiles(
-      type: FileType.audio,
-      allowMultiple: false,
-    );
-
-    if (result == null || result.files.single.path == null) return;
-
-    setState(() {
-      musicFile = File(result.files.single.path!);
-      status = 'بیک گراؤنڈ میوزک منتخب ہوگیا۔';
-    });
+    final f = await pickFile(FileType.audio, 'بیک گراؤنڈ میوزک منتخب ہوگیا۔');
+    if (f != null && mounted) setState(() => musicFile = f);
   }
 
   Future<void> searchPixabay() async {
     final key = apiController.text.trim();
     final query = searchController.text.trim();
-
-    if (key.isEmpty || query.isEmpty) {
-      setState(() => status = 'API Key اور تلاش کا موضوع درج کریں۔');
+    if (key.isEmpty) {
+      setState(() => status = 'AI Source کے لیے Pixabay API Key درج کریں۔ Gallery کے لیے Key ضروری نہیں۔');
+      return;
+    }
+    if (query.isEmpty) {
+      setState(() => status = 'تلاش کا موضوع لکھیں۔');
       return;
     }
 
     setState(() {
       searching = true;
-      stockVideos.clear();
-      status = 'Pixabay پر فوٹیج تلاش ہو رہی ہے۔۔۔';
+      stockAssets.clear();
+      status = 'Pixabay پر تلاش ہو رہی ہے۔۔۔';
     });
 
     try {
-      final uri = Uri.https(
-        'pixabay.com',
-        '/api/videos/',
-        {
-          'key': key,
-          'q': query,
-          'safesearch': 'true',
-          'per_page': '10',
-        },
-      );
+      final isVideo = searchKind == 'video';
+      final uri = Uri.https('pixabay.com', isVideo ? '/api/videos/' : '/api/', {
+        'key': key,
+        'q': query,
+        'safesearch': 'true',
+        'per_page': '12',
+        if (!isVideo) 'image_type': 'photo',
+      });
+      final response = await http.get(uri).timeout(const Duration(seconds: 30));
+      if (response.statusCode != 200) throw Exception('Pixabay error: ${response.statusCode}');
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      final hits = (data['hits'] as List?) ?? [];
+      final results = <StockAsset>[];
 
-      final response = await http.get(uri);
-
-      if (response.statusCode != 200) {
-        throw Exception('Pixabay error: ${response.statusCode}');
+      for (final raw in hits) {
+        final hit = raw as Map<String, dynamic>;
+        if (isVideo) {
+          final videos = hit['videos'] as Map<String, dynamic>?;
+          final item = videos?['medium'] ?? videos?['small'] ?? videos?['tiny'];
+          if (item != null && item['url'] != null) {
+            results.add(StockAsset(hit['id'] as int, 'video', item['url'] as String));
+          }
+        } else {
+          final url = hit['largeImageURL'] ?? hit['webformatURL'];
+          if (url != null) results.add(StockAsset(hit['id'] as int, 'image', url as String));
+        }
       }
-
-      final data = jsonDecode(response.body);
-      final hits = data['hits'] as List;
-
-      final results = <StockVideo>[];
-
-      for (final hit in hits) {
-        final videos = hit['videos'];
-        final video = videos['medium'] ?? videos['small'];
-
-        if (video == null || video['url'] == null) continue;
-
-        results.add(
-          StockVideo(
-            id: hit['id'],
-            preview: video['thumbnail'] ?? '',
-            download: video['url'],
-          ),
-        );
-      }
-
-      setState(() {
-        stockVideos = results;
-        status = results.isEmpty
-            ? 'کوئی ویڈیو نہیں ملی۔ دوسرا لفظ آزمائیں۔'
-            : '${results.length} ویڈیوز مل گئیں۔';
+      if (mounted) setState(() {
+        stockAssets = results;
+        status = results.isEmpty ? 'کوئی نتیجہ نہیں ملا۔' : '${results.length} نتائج مل گئے۔';
       });
     } catch (e) {
-      setState(() => status = 'تلاش میں مسئلہ: $e');
+      if (mounted) setState(() => status = 'تلاش میں مسئلہ: $e');
     } finally {
-      setState(() => searching = false);
+      if (mounted) setState(() => searching = false);
     }
   }
 
-  Future<void> downloadStock(StockVideo video) async {
+  Future<void> downloadStock(StockAsset asset) async {
     setState(() {
       downloading = true;
-      status = 'Pixabay ویڈیو ڈاؤن لوڈ ہو رہی ہے۔۔۔';
+      status = 'فوٹیج ڈاؤن لوڈ ہو رہی ہے۔۔۔';
     });
-
     try {
-      final response = await http.get(Uri.parse(video.download));
-
-      if (response.statusCode != 200) {
-        throw Exception('Download failed: ${response.statusCode}');
-      }
-
-      final directory = await getApplicationDocumentsDirectory();
-      final file = File(
-        '${directory.path}/pixabay_${video.id}.mp4',
-      );
-
-      await file.writeAsBytes(response.bodyBytes);
-
-      setState(() {
+      final response = await http.get(Uri.parse(asset.url)).timeout(const Duration(seconds: 90));
+      if (response.statusCode != 200) throw Exception('Download failed: ${response.statusCode}');
+      final dir = await getApplicationDocumentsDirectory();
+      final ext = asset.kind == 'image' ? 'jpg' : 'mp4';
+      final file = File('${dir.path}/pixabay_${asset.id}.$ext');
+      await file.writeAsBytes(response.bodyBytes, flush: true);
+      if (mounted) setState(() {
         selectedVisual = file;
-        status = 'Pixabay ویڈیو منتخب ہوگئی۔';
+        videoSource = 'ai';
+        status = 'Pixabay فوٹیج منتخب ہوگئی۔';
       });
     } catch (e) {
-      setState(() => status = 'ڈاؤن لوڈ میں مسئلہ: $e');
+      if (mounted) setState(() => status = 'ڈاؤن لوڈ میں مسئلہ: $e');
     } finally {
-      setState(() => downloading = false);
+      if (mounted) setState(() => downloading = false);
     }
   }
 
   Future<void> analyzeVideo() async {
-    if (sourceVideo == null) {
-      setState(() => status = 'پہلے تجزیے کے لیے ویڈیو منتخب کریں۔');
+    if (analysisVideo == null) {
+      setState(() => status = 'پہلے تجزیے کے لیے Gallery سے ویڈیو منتخب کریں۔');
       return;
     }
-
     if (analyzing) return;
-
     setState(() {
       analyzing = true;
-      status = 'Gemini ویڈیو کا تجزیہ کر رہا ہے۔۔۔';
       scriptController.clear();
+      status = 'Gemini ویڈیو کا تجزیہ کر رہا ہے۔۔۔';
     });
-
     try {
-      final fileSize = await sourceVideo!.length();
-
-      if (fileSize > 14 * 1024 * 1024) {
-        throw Exception(
-          'تجزیے کے لیے ویڈیو 14 MB سے چھوٹی رکھیں۔',
-        );
+      if (await analysisVideo!.length() > 14 * 1024 * 1024) {
+        throw Exception('تجزیے کے لیے ویڈیو 14 MB سے چھوٹی رکھیں۔');
       }
+      final bytes = await analysisVideo!.readAsBytes();
+      final p = analysisVideo!.path.toLowerCase();
+      final mime = p.endsWith('.mov')
+          ? 'video/quicktime'
+          : p.endsWith('.webm')
+              ? 'video/webm'
+              : 'video/mp4';
 
-      final bytes = await sourceVideo!.readAsBytes();
-      final extension = sourceVideo!.path.toLowerCase();
-
-      String mime = 'video/mp4';
-
-      if (extension.endsWith('.mov')) {
-        mime = 'video/quicktime';
-      } else if (extension.endsWith('.webm')) {
-        mime = 'video/webm';
-      }
-
-      final model = FirebaseAI.googleAI().generativeModel(
-        model: 'gemini-4-hydrogen',
-      );
-
+      final model = FirebaseAI.googleAI().generativeModel(model: 'gemini-2.5-flash');
       final prompt = '''
-Analyze the supplied video and create a completely original
-voice-over narration about its general topic.
-
+Analyze this video and write a completely original voice-over narration.
 Selected language: $language
-
-Rules:
-- Write the narration only in the selected language.
-- Do not copy the original narration or dialogue.
-- Do not reproduce copyrighted text.
-- Make a fresh, informative and engaging script.
-- Target approximately 60 to 90 seconds.
-- Do not include markdown, headings or production notes.
-- Return only the narration text.
+Do not copy the original narration or dialogue. Make a fresh, engaging narration
+of about 60 to 90 seconds. Return only narration text, no headings or notes.
 ''';
-
       final response = await model.generateContent([
-        Content.multi([
-          TextPart(prompt),
-          InlineDataPart(mime, bytes),
-        ]),
-      ]);
-
-      final text = response.text?.trim() ?? '';
-
-      if (text.isEmpty) {
-        throw Exception('Gemini نے اسکرپٹ نہیں بنایا۔');
-      }
-
-      setState(() {
-        scriptController.text = text;
-        status = 'نئی اسکرپٹ تیار ہوگئی۔ آپ اسے ایڈٹ بھی کر سکتے ہیں۔';
+        Content.multi([TextPart(prompt), InlineDataPart(mime, bytes)]),
+      ]).timeout(const Duration(seconds: 120));
+      final generated = response.text?.trim() ?? '';
+      if (generated.isEmpty) throw Exception('Gemini نے اسکرپٹ نہیں بنایا۔');
+      if (mounted) setState(() {
+        scriptController.text = generated;
+        scriptSource = 'analysis';
+        status = 'ویڈیو کا تجزیہ مکمل، اسکرپٹ تیار ہے۔';
       });
     } catch (e) {
-      setState(() => status = 'اسکرپٹ میں مسئلہ: $e');
+      if (mounted) setState(() => status = 'تجزیے میں مسئلہ: $e');
     } finally {
-      setState(() => analyzing = false);
+      if (mounted) setState(() => analyzing = false);
     }
   }
 
   Future<void> previewVoice() async {
     final text = scriptController.text.trim();
-
     if (text.isEmpty) {
-      setState(() => status = 'پہلے اسکرپٹ تیار کریں۔');
+      setState(() => status = 'پہلے اسکرپٹ لکھیں یا تیار کروائیں۔');
       return;
     }
-
     try {
       await tts.stop();
       await tts.setLanguage(languages[language]!);
       await tts.setSpeechRate(0.48);
-      await tts.setVolume(1.0);
       await tts.speak(text);
-
-      setState(() => status = 'آواز چلائی جا رہی ہے۔');
+      if (mounted) setState(() => status = 'اسکرپٹ کی آواز چلائی جا رہی ہے۔');
     } catch (e) {
-      setState(() => status = 'آواز میں مسئلہ: $e');
+      if (mounted) setState(() => status = 'آواز سنانے میں مسئلہ: $e');
     }
   }
 
-  String quotePath(String path) {
-    return '"${path.replaceAll('"', '\\"')}"';
+  String quotePath(String path) => '"${path.replaceAll('"', r'\"')}"';
+
+  Future<File> makeVoiceFile(String narration, String path) async {
+    await tts.stop();
+    await tts.setLanguage(languages[language]!);
+    await tts.setSpeechRate(0.48);
+    await tts.setVolume(1.0);
+    await tts.awaitSynthCompletion(true);
+
+    final file = File(path);
+    if (await file.exists()) await file.delete();
+
+    final result = await tts.synthesizeToFile(narration, path, true);
+    if (result == false) throw Exception('TTS انجن نے آڈیو فائل بنانے سے انکار کیا۔');
+
+    int lastSize = -1;
+    int stable = 0;
+    for (int i = 0; i < 40; i++) {
+      await Future.delayed(const Duration(milliseconds: 500));
+      if (await file.exists()) {
+        final size = await file.length();
+        if (size > 1000 && size == lastSize) {
+          stable++;
+          if (stable >= 3) return file;
+        } else {
+          stable = 0;
+        }
+        lastSize = size;
+      }
+    }
+    if (!await file.exists() || await file.length() <= 1000) {
+      throw Exception('TTS فائل نہیں بنی۔ فون میں Text-to-Speech settings سے منتخب زبان کی آواز انسٹال کریں، پھر دوبارہ کوشش کریں۔');
+    }
+    return file;
   }
 
   Future<void> createVideo() async {
     if (rendering) return;
-
     final narration = scriptController.text.trim();
-
     if (narration.isEmpty) {
-      setState(() => status = 'پہلے اسکرپٹ تیار کریں۔');
+      setState(() => status = 'پہلے اسکرپٹ لکھیں یا AI سے تیار کروائیں۔');
       return;
     }
-
-    if (selectedVisual == null && sourceVideo == null) {
-      setState(() => status = 'موبائل یا Pixabay سے فوٹیج منتخب کریں۔');
+    if (selectedVisual == null) {
+      setState(() => status = videoSource == 'ai'
+          ? 'AI Source میں Pixabay سے فوٹیج تلاش کرکے منتخب کریں۔'
+          : 'Gallery سے تصویر یا ویڈیو منتخب کریں۔');
       return;
     }
 
     setState(() {
       rendering = true;
-      status = 'وائس اوور اور ویڈیو تیار ہو رہی ہے۔۔۔';
       exportedVideo = null;
+      status = 'وائس اوور اور ویڈیو تیار ہو رہی ہے۔۔۔';
     });
-
     try {
-      final directory = await getExternalStorageDirectory();
+      final dir = await getExternalStorageDirectory();
+      if (dir == null) throw Exception('فون کی اسٹوریج دستیاب نہیں۔');
+      final folder = Directory('${dir.path}/AI-Video-Creator-Pro');
+      await folder.create(recursive: true);
+      final stamp = DateTime.now().millisecondsSinceEpoch;
+      final audioPath = '${folder.path}/voice_$stamp.wav';
+      final outputPath = '${folder.path}/video_$stamp.mp4';
 
-      if (directory == null) {
-        throw Exception('فون کی اسٹوریج دستیاب نہیں۔');
-      }
+      final audio = await makeVoiceFile(narration, audioPath);
+      final p = selectedVisual!.path.toLowerCase();
+      final isImage = p.endsWith('.jpg') || p.endsWith('.jpeg') ||
+          p.endsWith('.png') || p.endsWith('.webp');
 
-      final outputFolder = Directory(
-        '${directory.path}/AI-Video-Creator-Pro',
-      );
-
-      await outputFolder.create(recursive: true);
-
-      final timestamp = DateTime.now().millisecondsSinceEpoch;
-
-      final audioPath = '${outputFolder.path}/voice_$timestamp.wav';
-      final outputPath = '${outputFolder.path}/video_$timestamp.mp4';
-
-      final visual = selectedVisual ?? sourceVideo!;
-      final extension = visual.path.toLowerCase();
-
-      final isImage = extension.endsWith('.jpg') ||
-          extension.endsWith('.jpeg') ||
-          extension.endsWith('.png') ||
-          extension.endsWith('.webp');
-
-      await tts.stop();
-      await tts.setLanguage(languages[language]!);
-      await tts.setSpeechRate(0.48);
-
-      await tts.synthesizeToFile(
-        narration,
-        audioPath,
-        true,
-      );
-
-      final audioFile = File(audioPath);
-
-      if (!await audioFile.exists() || await audioFile.length() == 0) {
-        throw Exception(
-          'آواز کی فائل نہیں بنی۔ فون میں TTS زبان انسٹال کریں۔',
-        );
-      }
-
-      final command = StringBuffer();
-
+      final cmd = StringBuffer();
       if (isImage) {
-        command.write(
-          '-loop 1 -framerate 30 -i ${quotePath(visual.path)} ',
-        );
+        cmd.write('-loop 1 -framerate 30 -i ${quotePath(selectedVisual!.path)} ');
       } else {
-        command.write(
-          '-stream_loop -1 -i ${quotePath(visual.path)} ',
-        );
+        cmd.write('-stream_loop -1 -i ${quotePath(selectedVisual!.path)} ');
       }
-
-      command.write('-i ${quotePath(audioPath)} ');
+      cmd.write('-i ${quotePath(audio.path)} ');
 
       if (musicFile != null) {
-        command.write(
-          '-stream_loop -1 -i ${quotePath(musicFile!.path)} ',
-        );
-
-        command.write(
-          '-filter_complex '
-          '"[1:a]volume=1.0[narr];'
-          '[2:a]volume=0.15[music];'
-          '[narr][music]amix=inputs=2:duration=first:'
-          'dropout_transition=2[aout]" '
+        cmd.write('-stream_loop -1 -i ${quotePath(musicFile!.path)} ');
+        cmd.write(
+          '-filter_complex "[1:a]volume=1.0[narr];[2:a]volume=0.15[music];'
+          '[narr][music]amix=inputs=2:duration=first:dropout_transition=2[aout]" '
           '-map 0:v -map "[aout]" ',
         );
       } else {
-        command.write('-map 0:v -map 1:a ');
+        cmd.write('-map 0:v -map 1:a ');
       }
-
-      command.write(
+      cmd.write(
         '-vf "scale=1920:1080:force_original_aspect_ratio=decrease,'
         'pad=1920:1080:(ow-iw)/2:(oh-ih)/2,setsar=1" '
         '-r 30 -c:v mpeg4 -q:v 3 -pix_fmt yuv420p '
-        '-c:a aac -b:a 192k -shortest '
-        '-movflags +faststart ${quotePath(outputPath)}',
+        '-c:a aac -b:a 192k -shortest -movflags +faststart ${quotePath(outputPath)}',
       );
 
-      final session = await FFmpegKit.execute(command.toString());
-      final returnCode = await session.getReturnCode();
-
-      if (!ReturnCode.isSuccess(returnCode)) {
+      final session = await FFmpegKit.execute(cmd.toString());
+      final code = await session.getReturnCode();
+      if (!ReturnCode.isSuccess(code)) {
         final logs = await session.getLogs();
-        throw Exception(
-          'ویڈیو نہیں بن سکی۔ FFmpeg: '
-          '${logs.map((e) => e.getMessage()).join('\n')}',
-        );
+        final details = logs.map((x) => x.getMessage()).whereType<String>().join('\n');
+        throw Exception('FFmpeg ویڈیو نہیں بنا سکا: $details');
       }
-
       final output = File(outputPath);
-
       if (!await output.exists() || await output.length() == 0) {
         throw Exception('MP4 فائل نہیں بنی۔');
       }
-
-      setState(() {
+      if (mounted) setState(() {
         exportedVideo = output;
         status = 'ویڈیو کامیابی سے تیار ہوگئی!';
       });
     } catch (e) {
-      setState(() => status = 'ویڈیو بنانے میں مسئلہ: $e');
+      if (mounted) setState(() => status = 'ویڈیو بنانے میں مسئلہ: $e');
     } finally {
-      setState(() => rendering = false);
+      if (mounted) setState(() => rendering = false);
     }
   }
 
@@ -495,206 +419,189 @@ Rules:
     super.dispose();
   }
 
-  Widget actionButton(
-    String text,
-    VoidCallback? action, {
-    bool loading = false,
-  }) {
+  Widget button(String label, VoidCallback? onPressed, {bool loading = false}) {
     return SizedBox(
       width: double.infinity,
       child: ElevatedButton.icon(
-        onPressed: loading ? null : action,
+        onPressed: loading ? null : onPressed,
         icon: loading
-            ? const SizedBox(
-                width: 18,
-                height: 18,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              )
+            ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
             : const Icon(Icons.play_arrow),
-        label: Text(text),
+        label: Text(label),
       ),
     );
   }
 
+  Widget heading(String text) => Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Text(text, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.bold)),
+      );
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('AI Video Creator Pro'),
-        centerTitle: true,
-      ),
+      appBar: AppBar(title: const Text('AI Video Creator Pro'), centerTitle: true),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          const Text(
-            '1. Pixabay Settings',
-            style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold),
-          ),
-          const SizedBox(height: 8),
+          heading('1. Pixabay Settings (اختیاری)'),
           TextField(
             controller: apiController,
             obscureText: true,
             decoration: const InputDecoration(
-              labelText: 'اپنی Pixabay API Key درج کریں',
+              labelText: 'Pixabay API Key — صرف AI Source کے لیے',
               border: OutlineInputBorder(),
             ),
           ),
-          actionButton('API Key محفوظ کریں', saveSettings),
-
+          button('API Key محفوظ کریں', saveSettings),
           const Divider(height: 32),
 
-          const Text(
-            '2. انٹرنیٹ سے فوٹیج تلاش کریں',
-            style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold),
+          heading('2. Video Source منتخب کریں'),
+          RadioListTile<String>(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('AI Source — انٹرنیٹ سے فوٹیج'),
+            subtitle: const Text('Pixabay سے تصاویر یا ویڈیوز تلاش کریں'),
+            value: 'ai',
+            groupValue: videoSource,
+            onChanged: (v) => setState(() {
+              videoSource = v!;
+              selectedVisual = null;
+              stockAssets.clear();
+            }),
           ),
-          const SizedBox(height: 8),
-          TextField(
-            controller: searchController,
-            decoration: const InputDecoration(
-              labelText: 'مثلاً Nature, Technology, News',
-              border: OutlineInputBorder(),
+          RadioListTile<String>(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Gallery — موبائل سے فوٹیج'),
+            subtitle: const Text('اپنی Gallery سے تصویر یا ویڈیو منتخب کریں'),
+            value: 'gallery',
+            groupValue: videoSource,
+            onChanged: (v) => setState(() {
+              videoSource = v!;
+              selectedVisual = null;
+              stockAssets.clear();
+            }),
+          ),
+          if (videoSource == 'ai') ...[
+            SegmentedButton<String>(
+              segments: const [
+                ButtonSegment(value: 'video', label: Text('ویڈیوز'), icon: Icon(Icons.video_library)),
+                ButtonSegment(value: 'image', label: Text('تصاویر'), icon: Icon(Icons.image)),
+              ],
+              selected: {searchKind},
+              onSelectionChanged: (v) => setState(() {
+                searchKind = v.first;
+                stockAssets.clear();
+              }),
             ),
-          ),
-          actionButton(
-            'Pixabay پر ویڈیو تلاش کریں',
-            searchPixabay,
-            loading: searching,
-          ),
-          if (stockVideos.isNotEmpty)
-            ...stockVideos.map(
-              (video) => Card(
-                child: ListTile(
-                  leading: const Icon(Icons.video_library),
-                  title: Text('Pixabay Video ${video.id}'),
-                  subtitle: const Text('مفت فوٹیج - لائسنس کی شرائط دیکھیں'),
-                  trailing: IconButton(
-                    icon: const Icon(Icons.download),
-                    onPressed: downloading
-                        ? null
-                        : () => downloadStock(video),
-                  ),
-                ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: searchController,
+              decoration: const InputDecoration(
+                labelText: 'موضوع لکھیں، مثلاً Nature, News, Technology',
+                border: OutlineInputBorder(),
               ),
             ),
+            button('انٹرنیٹ پر تلاش کریں', searchPixabay, loading: searching),
+            if (stockAssets.isNotEmpty)
+              ...stockAssets.map((asset) => Card(
+                    child: ListTile(
+                      leading: Icon(asset.kind == 'image' ? Icons.image : Icons.video_file),
+                      title: Text('Pixabay ${asset.kind == 'image' ? 'Image' : 'Video'} ${asset.id}'),
+                      subtitle: const Text('منتخب کرنے کے لیے Download دبائیں'),
+                      trailing: IconButton(
+                        icon: const Icon(Icons.download),
+                        onPressed: downloading ? null : () => downloadStock(asset),
+                      ),
+                    ),
+                  )),
+            if (downloading) const LinearProgressIndicator(),
+          ] else ...[
+            button('Gallery سے تصویر یا ویڈیو منتخب کریں', chooseGalleryVisual),
+          ],
+          if (selectedVisual != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text('منتخب فوٹیج: ${selectedVisual!.path.split('/').last}'),
+            ),
 
           const Divider(height: 32),
-
-          const Text(
-            '3. موبائل سے اپنی فوٹیج منتخب کریں',
-            style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold),
+          heading('3. Script Source منتخب کریں'),
+          RadioListTile<String>(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('AI Analysis — ویڈیو کا تجزیہ کرکے اسکرپٹ'),
+            subtitle: const Text('Gallery سے ویڈیو منتخب کریں، Gemini اسکرپٹ بنائے گا'),
+            value: 'analysis',
+            groupValue: scriptSource,
+            onChanged: (v) => setState(() {
+              scriptSource = v!;
+              scriptController.clear();
+            }),
           ),
-          actionButton('موبائل کی ویڈیو یا تصویر منتخب کریں', chooseVisual),
-          Text(
-            selectedVisual == null
-                ? 'ابھی کوئی فوٹیج منتخب نہیں'
-                : 'منتخب: ${selectedVisual!.path.split('/').last}',
+          RadioListTile<String>(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Manual Script — اپنی اسکرپٹ خود لکھیں'),
+            subtitle: const Text('بغیر تجزیے کے اپنی تحریر سے ویڈیو بنائیں'),
+            value: 'manual',
+            groupValue: scriptSource,
+            onChanged: (v) => setState(() {
+              scriptSource = v!;
+              scriptController.clear();
+            }),
           ),
-
-          const Divider(height: 32),
-
-          const Text(
-            '4. اصل ویڈیو کا تجزیہ',
-            style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold),
-          ),
-          actionButton('تجزیے کے لیے ویڈیو منتخب کریں', chooseSourceVideo),
-          Text(
-            sourceVideo == null
-                ? 'ابھی کوئی ویڈیو منتخب نہیں'
-                : 'منتخب: ${sourceVideo!.path.split('/').last}',
-          ),
-          const SizedBox(height: 10),
-
+          const SizedBox(height: 8),
           DropdownButtonFormField<String>(
             value: language,
-            decoration: const InputDecoration(
-              labelText: 'ویڈیو کی زبان',
-              border: OutlineInputBorder(),
-            ),
-            items: languages.keys.map((name) {
-              return DropdownMenuItem(
-                value: name,
-                child: Text(name),
-              );
-            }).toList(),
-            onChanged: (value) {
-              if (value != null) {
-                setState(() => language = value);
-              }
+            decoration: const InputDecoration(labelText: 'ویڈیو کی زبان', border: OutlineInputBorder()),
+            items: languages.keys.map((n) => DropdownMenuItem(value: n, child: Text(n))).toList(),
+            onChanged: (v) {
+              if (v != null) setState(() => language = v);
             },
           ),
-          actionButton(
-            'Gemini سے نئی اسکرپٹ بنائیں',
-            analyzeVideo,
-            loading: analyzing,
-          ),
-
+          if (scriptSource == 'analysis') ...[
+            const SizedBox(height: 10),
+            button('تجزیے کے لیے Gallery سے ویڈیو منتخب کریں', chooseAnalysisVideo),
+            if (analysisVideo != null)
+              Text('تجزیے کی ویڈیو: ${analysisVideo!.path.split('/').last}'),
+            button('Gemini سے تجزیہ اور اسکرپٹ بنائیں', analyzeVideo, loading: analyzing),
+          ],
           const Divider(height: 32),
 
-          const Text(
-            '5. وائس اوور اسکرپٹ',
-            style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold),
-          ),
+          heading('4. وائس اوور اسکرپٹ'),
           TextField(
             controller: scriptController,
             minLines: 5,
             maxLines: 12,
             decoration: const InputDecoration(
-              hintText: 'یہاں اپنی اسکرپٹ دیکھیں یا تبدیل کریں',
+              hintText: 'AI اسکرپٹ یہاں آئے گی، یا اپنی اسکرپٹ لکھیں/پیسٹ کریں',
               border: OutlineInputBorder(),
             ),
           ),
-          actionButton('آواز سنیں', previewVoice),
-
+          button('آواز سنیں', previewVoice, loading: speaking),
           const Divider(height: 32),
 
-          const Text(
-            '6. بیک گراؤنڈ میوزک',
-            style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold),
-          ),
-          actionButton('موبائل سے میوزک منتخب کریں', chooseMusic),
-          Text(
-            musicFile == null
-                ? 'میوزک اختیاری ہے'
-                : 'منتخب: ${musicFile!.path.split('/').last}',
-          ),
-
+          heading('5. Background Music'),
+          button('موبائل سے میوزک منتخب کریں', chooseMusic),
+          Text(musicFile == null ? 'میوزک اختیاری ہے' : 'منتخب: ${musicFile!.path.split('/').last}'),
           const Divider(height: 32),
 
-          const Text(
-            '7. ویڈیو بنائیں',
-            style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold),
-          ),
-          actionButton(
-            '1080p MP4 ویڈیو تیار کریں',
-            createVideo,
-            loading: rendering,
-          ),
-
+          heading('6. ویڈیو بنائیں'),
+          button('1080p MP4 ویڈیو تیار کریں', createVideo, loading: rendering),
           if (exportedVideo != null) ...[
             const SizedBox(height: 12),
             const Icon(Icons.check_circle, color: Colors.green, size: 36),
-            const Text(
-              'آپ کی ویڈیو تیار ہے۔',
-              textAlign: TextAlign.center,
-            ),
+            const Text('آپ کی ویڈیو تیار ہے۔', textAlign: TextAlign.center),
             SelectableText(exportedVideo!.path),
           ],
-
           const SizedBox(height: 20),
           Card(
             child: Padding(
               padding: const EdgeInsets.all(14),
-              child: Text(
-                'اسٹیٹس:\n$status',
-                style: const TextStyle(fontSize: 15),
-              ),
+              child: Text('اسٹیٹس:\n$status', style: const TextStyle(fontSize: 15)),
             ),
           ),
           const SizedBox(height: 20),
           const Text(
-            'نوٹ: Gemini اور Pixabay کی مفت استعمال کی حدود لاگو ہوں گی۔ '
-            'آواز فون کے نصب شدہ TTS انجن سے بنتی ہے۔ '
-            'ویڈیو فون کی اپنی اسٹوریج میں محفوظ ہوتی ہے۔',
+            'نوٹ: AI Analysis کے لیے Firebase AI اور انٹرنیٹ ضروری ہیں۔ AI Source کے لیے Pixabay API Key درکار ہے۔ Gallery اور Manual Script کے لیے Pixabay Key یا Gemini ضروری نہیں۔ چاروں زبانوں کی آواز فون کے TTS انجن میں دستیاب ہونے پر کام کرے گی۔',
             style: TextStyle(color: Colors.grey),
           ),
         ],
