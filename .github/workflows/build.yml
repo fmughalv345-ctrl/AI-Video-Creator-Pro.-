@@ -1,4 +1,3 @@
-
 name: Build Android APK
 
 on:
@@ -83,6 +82,18 @@ jobs:
 
       - name: Build APK
         run: flutter build apk --release
+
+      - name: Get SHA-256 Fingerprint
+        run: |
+          APK="build/app/outputs/flutter-apk/app-release.apk"
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)
+
+          if [ -z "$APKSIGNER" ]; then
+            echo "apksigner not found"
+            exit 1
+          fi
+
+          "$APKSIGNER" verify --print-certs "$APK"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
