@@ -44,17 +44,17 @@ class _HomePageState extends State<HomePage> {
   PlatformFile? selected;
   VideoPlayerController? controller;
 
+  final FlutterTts flutterTts = FlutterTts();
+  final TextEditingController voiceTextController =
+      TextEditingController();
+
   String selectedLanguage = 'English';
   String status = 'اپنی ویڈیو منتخب کریں۔';
   String analysis = '';
+  String voiceStatus = 'اسکرپٹ تیار ہونے کے بعد آواز بنائیں۔';
 
   bool analyzing = false;
-  final FlutterTts flutterTts = FlutterTts();
-final TextEditingController voiceTextController =
-    TextEditingController();
-
-bool speaking = false;
-String voiceStatus = 'اسکرپٹ یہاں پیسٹ کریں۔';
+  bool speaking = false;
 
   final Map<String, String> languages = {
     'English': 'English',
@@ -62,6 +62,38 @@ String voiceStatus = 'اسکرپٹ یہاں پیسٹ کریں۔';
     'हिन्दी': 'Hindi',
     'العربية': 'Arabic',
   };
+
+  @override
+  void initState() {
+    super.initState();
+
+    flutterTts.setStartHandler(() {
+      if (mounted) {
+        setState(() {
+          speaking = true;
+          voiceStatus = 'آواز چل رہی ہے۔';
+        });
+      }
+    });
+
+    flutterTts.setCompletionHandler(() {
+      if (mounted) {
+        setState(() {
+          speaking = false;
+          voiceStatus = 'آواز مکمل ہو گئی۔';
+        });
+      }
+    });
+
+    flutterTts.setErrorHandler((message) {
+      if (mounted) {
+        setState(() {
+          speaking = false;
+          voiceStatus = 'Voice Error: $message';
+        });
+      }
+    });
+  }
 
   Future<void> chooseVideo() async {
     try {
@@ -98,12 +130,16 @@ String voiceStatus = 'اسکرپٹ یہاں پیسٹ کریں۔';
         selected = file;
         controller = next;
         analysis = '';
+        voiceTextController.clear();
+        voiceStatus = 'اسکرپٹ تیار ہونے کے بعد آواز بنائیں۔';
         status = 'ویڈیو منتخب ہو گئی۔ زبان منتخب کریں۔';
       });
     } catch (e) {
-      setState(() {
-        status = 'ویڈیو کھولنے میں مسئلہ: $e';
-      });
+      if (mounted) {
+        setState(() {
+          status = 'ویڈیو کھولنے میں مسئلہ: $e';
+        });
+      }
     }
   }
 
@@ -152,9 +188,12 @@ String voiceStatus = 'اسکرپٹ یہاں پیسٹ کریں۔';
 
     if (analyzing) return;
 
+    await stopVoice();
+
     setState(() {
       analyzing = true;
       analysis = '';
+      voiceTextController.clear();
       status = 'Gemini AI ویڈیو کا تجزیہ کر رہا ہے...';
     });
 
@@ -164,8 +203,6 @@ String voiceStatus = 'اسکرپٹ یہاں پیسٹ کریں۔';
 
       final fileSize = await file.length();
 
-      // Inline request size limit is 20 MB.
-      // Keep raw video below 14 MB for Base64 overhead.
       if (fileSize > 14 * 1024 * 1024) {
         throw Exception(
           'ویڈیو 14 MB سے بڑی ہے۔ چھوٹی ویڈیو منتخب کریں۔',
@@ -255,7 +292,9 @@ has been generated.
 
       setState(() {
         analysis = result;
+        voiceTextController.text = result;
         status = 'AI تجزیہ اور نئی اسکرپٹ مکمل ہو گئی۔';
+        voiceStatus = 'اسکرپٹ تیار ہے۔ آواز بنانے کے لیے Generate Voice دبائیں۔';
       });
     } catch (e) {
       if (!mounted) return;
@@ -271,30 +310,66 @@ has been generated.
       }
     }
   }
-@override
-void initState() {
-  super.initState();
 
-  flutterTts.setStartHandler(() {
-    if (mounted) setState(() => speaking = true);
-  });
+  Future<void> generateVoice() async {
+    final text = voiceTextController.text.trim();
 
-  flutterTts.setCompletionHandler(() {
-    if (mounted) setState(() => speaking = false);
-  });
+    if (text.isEmpty) {
+      setState(() {
+        voiceStatus = 'پہلے اسکرپٹ لکھیں یا پیسٹ کریں۔';
+      });
+      return;
+    }
 
-  flutterTts.setErrorHandler((message) {
+    try {
+      await flutterTts.stop();
+
+      final locale = switch (selectedLanguage) {
+        'English' => 'en-US',
+        'اردو' => 'ur-PK',
+        'हिन्दी' => 'hi-IN',
+        'العربية' => 'ar-SA',
+        _ => 'en-US',
+      };
+
+      await flutterTts.setLanguage(locale);
+      await flutterTts.setSpeechRate(0.45);
+      await flutterTts.setPitch(1.0);
+      await flutterTts.setVolume(1.0);
+
+      await flutterTts.speak(text);
+
+      if (mounted) {
+        setState(() {
+          voiceStatus = 'آواز شروع ہو رہی ہے۔';
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          voiceStatus = 'Voice Error: $e';
+          speaking = false;
+        });
+      }
+    }
+  }
+
+  Future<void> stopVoice() async {
+    await flutterTts.stop();
+
     if (mounted) {
       setState(() {
         speaking = false;
-        voiceStatus = 'Voice Error: $message';
+        voiceStatus = 'آواز بند ہو گئی۔';
       });
     }
-  });
-}
+  }
+
   @override
   void dispose() {
     controller?.dispose();
+    voiceTextController.dispose();
+    flutterTts.stop();
     super.dispose();
   }
 
@@ -377,7 +452,9 @@ void initState() {
                             setState(() {
                               selectedLanguage = value;
                               analysis = '';
+                              voiceTextController.clear();
                               status = 'زبان منتخب ہو گئی۔';
+                              voiceStatus = 'نئی اسکرپٹ تیار کریں۔';
                             });
                           },
                   ),
@@ -459,11 +536,8 @@ void initState() {
 
                   if (selected != null) ...[
                     const Divider(),
-
                     Text('Video: ${selected!.name}'),
-
                     Text('Size: ${formatBytes(selected!.size)}'),
-
                     Text('Language: $selectedLanguage'),
                   ],
                 ],
@@ -497,10 +571,66 @@ void initState() {
             ),
           ],
 
+          const SizedBox(height: 14),
+
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text(
+                    'AI Voice Over Generator',
+                    style: TextStyle(
+                      fontSize: 19,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+
+                  const SizedBox(height: 8),
+
+                  const Text(
+                    'اپنی اسکرپٹ یہاں دیکھیں، تبدیل کریں یا پیسٹ کریں۔',
+                  ),
+
+                  const SizedBox(height: 12),
+
+                  TextField(
+                    controller: voiceTextController,
+                    maxLines: 10,
+                    decoration: const InputDecoration(
+                      hintText: 'Voice-over Script یہاں لکھیں',
+                      border: OutlineInputBorder(),
+                      alignLabelWithHint: true,
+                    ),
+                  ),
+
+                  const SizedBox(height: 12),
+
+                  FilledButton.icon(
+                    onPressed: speaking ? null : generateVoice,
+                    icon: const Icon(Icons.record_voice_over),
+                    label: const Text('Generate Voice'),
+                  ),
+
+                  OutlinedButton.icon(
+                    onPressed: stopVoice,
+                    icon: const Icon(Icons.stop),
+                    label: const Text('Stop Voice'),
+                  ),
+
+                  const SizedBox(height: 8),
+
+                  Text(voiceStatus),
+                ],
+              ),
+            ),
+          ),
+
           const SizedBox(height: 20),
 
           const Text(
-            'Next production stages: AI Voice-over, '
+            'Next production stages: Voice File Export, '
             'licensed video scenes, background music '
             'and 1080p MP4 rendering.',
             textAlign: TextAlign.center,
