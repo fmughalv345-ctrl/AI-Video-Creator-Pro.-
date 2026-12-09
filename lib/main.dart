@@ -1,9 +1,17 @@
+
 import 'dart:io';
+
 import 'package:file_picker/file_picker.dart';
+import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_ai/firebase_ai.dart';
 import 'package:flutter/material.dart';
 import 'package:video_player/video_player.dart';
 
-void main() => runApp(const CreatorApp());
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await Firebase.initializeApp();
+  runApp(const CreatorApp());
+}
 
 class CreatorApp extends StatelessWidget {
   const CreatorApp({super.key});
@@ -14,7 +22,9 @@ class CreatorApp extends StatelessWidget {
       title: 'AI Video Creator Pro',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF4657D8)),
+        colorScheme: ColorScheme.fromSeed(
+          seedColor: const Color(0xFF4657D8),
+        ),
         useMaterial3: true,
       ),
       home: const HomePage(),
@@ -24,6 +34,7 @@ class CreatorApp extends StatelessWidget {
 
 class HomePage extends StatefulWidget {
   const HomePage({super.key});
+
   @override
   State<HomePage> createState() => _HomePageState();
 }
@@ -31,71 +42,227 @@ class HomePage extends StatefulWidget {
 class _HomePageState extends State<HomePage> {
   PlatformFile? selected;
   VideoPlayerController? controller;
-  String status = 'اپنی ویڈیو منتخب کریں، پھر Analyze دبائیں۔';
+
+  String selectedLanguage = 'English';
+  String status = 'اپنی ویڈیو منتخب کریں۔';
   String analysis = '';
+
   bool analyzing = false;
 
+  final Map<String, String> languages = {
+    'English': 'English',
+    'اردو': 'Urdu',
+    'हिन्दी': 'Hindi',
+    'العربية': 'Arabic',
+  };
+
   Future<void> chooseVideo() async {
-    final result = await FilePicker.platform.pickFiles(
-      type: FileType.video,
-      withData: false,
-    );
-    if (result == null || result.files.isEmpty) return;
-    final file = result.files.single;
-    if (file.path == null) {
-      setState(() => status = 'اس فائل تک رسائی نہیں ہو سکی۔ دوسری ویڈیو منتخب کریں۔');
-      return;
+    try {
+      final result = await FilePicker.platform.pickFiles(
+        type: FileType.video,
+        withData: false,
+      );
+
+      if (result == null || result.files.isEmpty) return;
+
+      final file = result.files.single;
+
+      if (file.path == null) {
+        setState(() {
+          status = 'ویڈیو فائل تک رسائی نہیں ہو سکی۔';
+        });
+        return;
+      }
+
+      await controller?.dispose();
+
+      final next = VideoPlayerController.file(
+        File(file.path!),
+      );
+
+      await next.initialize();
+
+      if (!mounted) {
+        await next.dispose();
+        return;
+      }
+
+      setState(() {
+        selected = file;
+        controller = next;
+        analysis = '';
+        status = 'ویڈیو منتخب ہو گئی۔ زبان منتخب کریں۔';
+      });
+    } catch (e) {
+      setState(() {
+        status = 'ویڈیو کھولنے میں مسئلہ: $e';
+      });
     }
-    await controller?.dispose();
-    final next = VideoPlayerController.file(File(file.path!));
-    await next.initialize();
-    setState(() {
-      selected = file;
-      controller = next;
-      analysis = '';
-      status = 'ویڈیو منتخب ہو گئی۔ اب Auto Analyze دبائیں۔';
-    });
+  }
+
+  String getMimeType(String path) {
+    final ext = path.split('.').last.toLowerCase();
+
+    switch (ext) {
+      case 'mp4':
+        return 'video/mp4';
+      case 'mov':
+        return 'video/quicktime';
+      case 'webm':
+        return 'video/webm';
+      case 'mpeg':
+        return 'video/mpeg';
+      case 'mpg':
+        return 'video/mpg';
+      case 'wmv':
+        return 'video/wmv';
+      case 'flv':
+        return 'video/x-flv';
+      case '3gp':
+        return 'video/3gpp';
+      default:
+        throw Exception(
+          'یہ ویڈیو فارمیٹ سپورٹ نہیں ہوتا۔ MP4 ویڈیو استعمال کریں۔',
+        );
+    }
   }
 
   String formatBytes(int bytes) {
-    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
+    if (bytes < 1024 * 1024) {
+      return '${(bytes / 1024).toStringAsFixed(1)} KB';
+    }
+
     return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
   }
 
   Future<void> analyze() async {
     if (selected == null || controller == null) {
-      setState(() => status = 'پہلے ویڈیو منتخب کریں۔');
+      setState(() {
+        status = 'پہلے ویڈیو منتخب کریں۔';
+      });
       return;
     }
+
+    if (analyzing) return;
+
     setState(() {
       analyzing = true;
-      status = 'ویڈیو کی بنیادی معلومات پڑھی جا رہی ہیں...';
+      analysis = '';
+      status = 'Gemini AI ویڈیو کا تجزیہ کر رہا ہے...';
     });
-    await Future.delayed(const Duration(milliseconds: 700));
-    final size = controller!.value.size;
-    final duration = controller!.value.duration;
-    final mins = duration.inMinutes;
-    final secs = duration.inSeconds % 60;
-    final ram = ProcessInfo.currentRss; // Current app memory, not total device RAM.
-    final report = '''
-فائل: ${selected!.name}
-سائز: ${formatBytes(selected!.size)}
-دورانیہ: ${mins}:${secs.toString().padLeft(2, '0')}
-ویڈیو فریم: ${size.width.toInt()} × ${size.height.toInt()}
-موبائل ایپ کی موجودہ میموری: ${formatBytes(ram)}
 
-ابتدائی تجویز:
-• منتخب ویڈیو کے دورانیے کے قریب نئی ویڈیو کا منصوبہ بنایا جا سکتا ہے۔
-• 1080p Export صرف اسی صورت میں منتخب ہوگا جب اصل فائل، موبائل کی صلاحیت اور اسٹوریج اجازت دیں۔
-• زبان کی شناخت، مکمل منظر بہ منظر AI تجزیہ، نئی اسکرپٹ، AI وائس اور نئی فوٹیج بنانے کے لیے اگلے مرحلے میں مقامی AI ماڈیول درکار ہوگا۔
+    try {
+      final path = selected!.path!;
+      final file = File(path);
 
-اہم: یہ ابتدائی ورژن صرف ویڈیو کی بنیادی معلومات پڑھتا ہے؛ یہ ابھی AI سے نئی ویڈیو نہیں بناتا۔ کسی دوسرے کی ویڈیو کے بجائے اپنی یا اجازت یافتہ فوٹیج استعمال کریں۔
+      final fileSize = await file.length();
+
+      // Inline request size limit is 20 MB.
+      // Keep raw video below 14 MB for Base64 overhead.
+      if (fileSize > 14 * 1024 * 1024) {
+        throw Exception(
+          'ویڈیو 14 MB سے بڑی ہے۔ چھوٹی ویڈیو منتخب کریں۔',
+        );
+      }
+
+      final mimeType = getMimeType(path);
+      final videoBytes = await file.readAsBytes();
+
+      final model = FirebaseAI.googleAI().generativeModel(
+        model: 'gemini-4-hydrogen',
+      );
+
+      final prompt = '''
+You are an expert original video creator.
+
+Analyze the uploaded video carefully.
+
+The user's selected output language is:
+${languages[selectedLanguage]}
+
+Write ALL analysis and the new script in this selected language.
+
+Your tasks:
+
+1. Identify the main topic and purpose of the video.
+2. Describe its important scenes and events.
+3. Estimate its structure and storytelling style.
+4. Create a completely NEW and original script
+   based on the same general topic.
+5. Do not copy dialogue or reproduce copyrighted
+   narration from the source.
+6. Make the script suitable for voice-over narration.
+7. Divide the script into clear scenes.
+8. For every scene provide:
+   - Scene number
+   - Visual description
+   - Voice-over narration
+   - Suggested duration
+9. Include an opening hook and a strong ending.
+10. Keep the script suitable for the approximate
+    duration of the uploaded video.
+
+Use this output structure in the selected language:
+
+VIDEO ANALYSIS
+
+MAIN TOPIC
+
+SCENE ANALYSIS
+
+NEW ORIGINAL VIDEO TITLE
+
+FULL VOICE-OVER SCRIPT
+
+SCENE-BY-SCENE PLAN
+
+SUGGESTED VISUALS
+
+FINAL PRODUCTION NOTES
+
+Use natural, fluent language.
+Do not mix the four languages.
+Do not claim that an actual video or audio file
+has been generated.
 ''';
-    setState(() {
-      analysis = report;
-      analyzing = false;
-      status = 'بنیادی تجزیہ مکمل ہو گیا۔';
-    });
+
+      final videoPart = InlineDataPart(
+        mimeType,
+        videoBytes,
+      );
+
+      final response = await model.generateContent([
+        Content.multi([
+          videoPart,
+          TextPart(prompt),
+        ]),
+      ]);
+
+      final result = response.text;
+
+      if (result == null || result.trim().isEmpty) {
+        throw Exception('AI کی طرف سے خالی جواب موصول ہوا۔');
+      }
+
+      if (!mounted) return;
+
+      setState(() {
+        analysis = result;
+        status = 'AI تجزیہ اور نئی اسکرپٹ مکمل ہو گئی۔';
+      });
+    } catch (e) {
+      if (!mounted) return;
+
+      setState(() {
+        status = 'AI Error: $e';
+      });
+    } finally {
+      if (mounted) {
+        setState(() {
+          analyzing = false;
+        });
+      }
+    }
   }
 
   @override
@@ -107,6 +274,7 @@ class _HomePageState extends State<HomePage> {
   @override
   Widget build(BuildContext context) {
     final c = controller;
+
     return Scaffold(
       appBar: AppBar(
         title: const Text('AI Video Creator Pro'),
@@ -121,35 +289,99 @@ class _HomePageState extends State<HomePage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const Icon(Icons.video_library_outlined, size: 54),
+                  const Icon(
+                    Icons.video_library_outlined,
+                    size: 58,
+                  ),
                   const SizedBox(height: 10),
-                  const Text('Android Video Analyzer',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(fontSize: 21, fontWeight: FontWeight.bold)),
-                  const SizedBox(height: 6),
-                  const Text('1080p ہدف • متعدد زبانیں • خودکار بنیادی جانچ',
-                      textAlign: TextAlign.center),
-                  const SizedBox(height: 18),
+
+                  const Text(
+                    'AI Video Creator Pro',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 23,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+
+                  const SizedBox(height: 8),
+
+                  const Text(
+                    'Upload Video • AI Analysis • Original Script',
+                    textAlign: TextAlign.center,
+                  ),
+
+                  const SizedBox(height: 20),
+
                   FilledButton.icon(
-                    onPressed: chooseVideo,
+                    onPressed: analyzing ? null : chooseVideo,
                     icon: const Icon(Icons.upload_file),
                     label: const Text('ویڈیو منتخب کریں'),
                   ),
-                  const SizedBox(height: 10),
-                  OutlinedButton.icon(
+
+                  const SizedBox(height: 18),
+
+                  const Text(
+                    'Select Video Language',
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+
+                  const SizedBox(height: 8),
+
+                  DropdownButtonFormField<String>(
+                    value: selectedLanguage,
+                    decoration: const InputDecoration(
+                      border: OutlineInputBorder(),
+                      prefixIcon: Icon(Icons.language),
+                    ),
+                    items: languages.keys.map((language) {
+                      return DropdownMenuItem<String>(
+                        value: language,
+                        child: Text(language),
+                      );
+                    }).toList(),
+                    onChanged: analyzing
+                        ? null
+                        : (value) {
+                            if (value == null) return;
+
+                            setState(() {
+                              selectedLanguage = value;
+                              analysis = '';
+                              status = 'زبان منتخب ہو گئی۔';
+                            });
+                          },
+                  ),
+
+                  const SizedBox(height: 18),
+
+                  FilledButton.icon(
                     onPressed: analyzing ? null : analyze,
                     icon: analyzing
-                        ? const SizedBox(width: 18, height: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2))
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                            ),
+                          )
                         : const Icon(Icons.auto_awesome),
-                    label: Text(analyzing ? 'تجزیہ جاری ہے...' : 'Auto Analyze'),
+                    label: Text(
+                      analyzing
+                          ? 'AI کام کر رہا ہے...'
+                          : 'Analyze Video & Create Script',
+                    ),
                   ),
                 ],
               ),
             ),
           ),
+
           if (c != null && c.value.isInitialized) ...[
-            const SizedBox(height: 14),
+            const SizedBox(height: 16),
+
             AspectRatio(
               aspectRatio: c.value.aspectRatio,
               child: ClipRRect(
@@ -157,45 +389,98 @@ class _HomePageState extends State<HomePage> {
                 child: VideoPlayer(c),
               ),
             ),
+
             TextButton.icon(
-              onPressed: () => setState(() =>
-                  c.value.isPlaying ? c.pause() : c.play()),
-              icon: Icon(c.value.isPlaying ? Icons.pause : Icons.play_arrow),
-              label: Text(c.value.isPlaying ? 'Pause' : 'Play'),
+              onPressed: () {
+                setState(() {
+                  if (c.value.isPlaying) {
+                    c.pause();
+                  } else {
+                    c.play();
+                  }
+                });
+              },
+              icon: Icon(
+                c.value.isPlaying
+                    ? Icons.pause
+                    : Icons.play_arrow,
+              ),
+              label: Text(
+                c.value.isPlaying ? 'Pause' : 'Play',
+              ),
             ),
           ],
+
           const SizedBox(height: 12),
+
           Card(
             child: Padding(
               padding: const EdgeInsets.all(16),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text('Status', style: TextStyle(fontWeight: FontWeight.bold)),
-                  const SizedBox(height: 6),
+                  const Text(
+                    'Status',
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+
+                  const SizedBox(height: 8),
+
                   Text(status),
+
                   if (selected != null) ...[
                     const Divider(),
-                    Text('منتخب فائل: ${selected!.name}',
-                        style: const TextStyle(fontWeight: FontWeight.w600)),
+
+                    Text('Video: ${selected!.name}'),
+
+                    Text('Size: ${formatBytes(selected!.size)}'),
+
+                    Text('Language: $selectedLanguage'),
                   ],
                 ],
               ),
             ),
           ),
+
           if (analysis.isNotEmpty) ...[
-            const SizedBox(height: 12),
+            const SizedBox(height: 14),
+
             Card(
               child: Padding(
                 padding: const EdgeInsets.all(16),
-                child: SelectableText(analysis),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'AI Analysis & Original Script',
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+
+                    const Divider(),
+
+                    SelectableText(analysis),
+                  ],
+                ),
               ),
             ),
           ],
-          const SizedBox(height: 16),
+
+          const SizedBox(height: 20),
+
           const Text(
-            'یہ Starter Build ہے، مکمل AI video generator نہیں۔ اگلے مرحلے میں مفت مقامی ماڈلز، زبان کی شناخت، اسکرپٹ اور وائس ماڈیول شامل ہوں گے۔',
-            style: TextStyle(color: Colors.black54, fontSize: 12),
+            'Next production stages: AI Voice-over, '
+            'licensed video scenes, background music '
+            'and 1080p MP4 rendering.',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 12,
+              color: Colors.grey,
+            ),
           ),
         ],
       ),
