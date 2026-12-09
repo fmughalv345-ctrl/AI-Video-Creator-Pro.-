@@ -49,6 +49,12 @@ class _HomePageState extends State<HomePage> {
   String analysis = '';
 
   bool analyzing = false;
+  final FlutterTts flutterTts = FlutterTts();
+final TextEditingController voiceTextController =
+    TextEditingController();
+
+bool speaking = false;
+String voiceStatus = 'اسکرپٹ یہاں پیسٹ کریں۔';
 
   final Map<String, String> languages = {
     'English': 'English',
