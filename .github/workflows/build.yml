@@ -1,58 +1,32 @@
-
-name: Build Android APK
-
-on:
-  workflow_dispatch:
-  push:
-    branches:
-      - main
-
-jobs:
-  build:
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout source
-        uses: actions/checkout@v4
-
-      - name: Set up Java
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '21'
-
-      - name: Set up Flutter
-        uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-
-      - name: Generate Android project
-        run: flutter create --platforms=android .
-
-      - name: Copy Firebase Config
+      - name: Configure Google Services Plugin
         run: |
-          mkdir -p android/app
-          cp google-services.json android/app/google-services.json
+          python3 - <<'PY'
+          from pathlib import Path
 
-      - name: Set Compile SDK 36
-        run: |
-          if [ -f android/app/build.gradle.kts ]; then
-            sed -i 's/compileSdk = flutter.compileSdkVersion/compileSdk = 36/' android/app/build.gradle.kts
-          elif [ -f android/app/build.gradle ]; then
-            sed -i 's/compileSdkVersion flutter.compileSdkVersion/compileSdkVersion 36/' android/app/build.gradle
-          else
-            echo "Gradle file not found"
-            exit 1
-          fi
+          settings = Path("android/settings.gradle.kts")
+          app = Path("android/app/build.gradle.kts")
 
-      - name: Install dependencies
-        run: flutter pub get
+          if not settings.exists() or not app.exists():
+              raise SystemExit("Expected Gradle Kotlin files were not found.")
 
-      - name: Build APK
-        run: flutter build apk --release
+          s = settings.read_text()
+          a = app.read_text()
 
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: AI-Video-Creator-Pro-APK
-          path: build/app/outputs/flutter-apk/app-release.apk
+          if "com.google.gms.google-services" not in s:
+              s = s.replace(
+                  "plugins {",
+                  'plugins {\n    id("com.google.gms.google-services") version "4.6.0" apply false',
+                  1
+              )
+
+          if "com.google.gms.google-services" not in a:
+              a = a.replace(
+                  "plugins {",
+                  'plugins {\n    id("com.google.gms.google-services")',
+                  1
+              )
+
+          settings.write_text(s)
+          app.write_text(a)
+          print("Google Services Plugin configured.")
+          PY
