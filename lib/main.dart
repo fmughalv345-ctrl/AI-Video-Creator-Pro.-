@@ -271,7 +271,27 @@ has been generated.
       }
     }
   }
+@override
+void initState() {
+  super.initState();
 
+  flutterTts.setStartHandler(() {
+    if (mounted) setState(() => speaking = true);
+  });
+
+  flutterTts.setCompletionHandler(() {
+    if (mounted) setState(() => speaking = false);
+  });
+
+  flutterTts.setErrorHandler((message) {
+    if (mounted) {
+      setState(() {
+        speaking = false;
+        voiceStatus = 'Voice Error: $message';
+      });
+    }
+  });
+}
   @override
   void dispose() {
     controller?.dispose();
