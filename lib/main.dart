@@ -253,7 +253,7 @@ class _HomePageState extends State<HomePage> {
               ? 'video/webm'
               : 'video/mp4';
 
-      final model = FirebaseAI.googleAI().generativeModel(model: 'gemini-2.5-flash');
+      final model = FirebaseAI.googleAI().generativeModel(model: 'gemini-3.5-flash-lite');
       final prompt = '''
 Analyze this video and write a completely original voice-over narration.
 Selected language: $language
