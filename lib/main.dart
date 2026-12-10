@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -13,537 +14,501 @@ import 'package:ffmpeg_kit_flutter_new_full/return_code.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await Firebase.initializeApp();
-  runApp(const CreatorApp());
+  try {
+    await Firebase.initializeApp();
+  } catch (_) {}
+  runApp(const VideoCreatorApp());
 }
 
-class CreatorApp extends StatelessWidget {
-  const CreatorApp({super.key});
+class VideoCreatorApp extends StatelessWidget {
+  const VideoCreatorApp({super.key});
 
   @override
-  Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'AI Video Creator Pro',
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF4657D8)),
-        useMaterial3: true,
-      ),
-      home: const HomePage(),
-    );
-  }
+  Widget build(BuildContext context) => MaterialApp(
+        debugShowCheckedModeBanner: false,
+        title: 'AI Video Creator Pro',
+        theme: ThemeData(
+          colorScheme: ColorScheme.fromSeed(seedColor: Colors.deepPurple),
+          useMaterial3: true,
+        ),
+        home: const CreatorHomePage(),
+      );
 }
 
-class HomePage extends StatefulWidget {
-  const HomePage({super.key});
+class DialogueLine {
+  final String speaker;
+  final String text;
+  const DialogueLine({required this.speaker, required this.text});
 
+  factory DialogueLine.fromJson(Map<String, dynamic> json) => DialogueLine(
+        speaker: (json['speaker'] ?? 'راوی').toString(),
+        text: (json['text'] ?? '').toString(),
+      );
+}
+
+class CreatorHomePage extends StatefulWidget {
+  const CreatorHomePage({super.key});
   @override
-  State<HomePage> createState() => _HomePageState();
+  State<CreatorHomePage> createState() => _CreatorHomePageState();
 }
 
-class _HomePageState extends State<HomePage> {
-  final FlutterTts tts = FlutterTts();
-  final TextEditingController scriptController = TextEditingController();
+class _CreatorHomePageState extends State<CreatorHomePage> {
+  final FlutterTts _tts = FlutterTts();
+  final TextEditingController _scriptController = TextEditingController();
 
-  final Map<String, String> languages = const {
-    'English': 'en-US',
-    'اردو': 'ur-PK',
-    'हिन्दी': 'hi-IN',
-    'العربية': 'ar-SA',
-  };
+  File? _selectedVideo;
+  List<dynamic> _availableVoices = [];
+  Map<String, dynamic>? _maleVoice;
+  Map<String, dynamic>? _femaleVoice;
+  Map<String, dynamic>? _narratorVoice;
 
-  String language = 'English';
-  String status = 'سب سے پہلے Gallery سے اپنی ویڈیو منتخب کریں۔';
-
-  File? selectedVideo;
-  File? ownVoiceFile;
-  File? exportedVideo;
-
-  bool analyzing = false;
-  bool rendering = false;
-  bool speaking = false;
-  bool useOwnVoice = false;
+  bool _busy = false;
+  bool _firebaseReady = false;
+  String _status = 'سب سے پہلے گیلری سے ویڈیو منتخب کریں۔';
 
   @override
   void initState() {
     super.initState();
-    _setupTts();
+    _initializeServices();
   }
 
-  Future<void> _setupTts() async {
+  Future<void> _initializeServices() async {
     try {
-      await tts.awaitSynthCompletion(true);
-      await tts.setSpeechRate(0.48);
-      await tts.setVolume(1.0);
-      tts.setStartHandler(() {
-        if (mounted) setState(() => speaking = true);
-      });
-      tts.setCompletionHandler(() {
-        if (mounted) setState(() => speaking = false);
-      });
-      tts.setErrorHandler((message) {
-        if (mounted) {
-          setState(() {
-            speaking = false;
-            status = 'TTS مسئلہ: $message';
-          });
-        }
-      });
+      await _tts.setSpeechRate(0.48);
+      await _tts.setPitch(1.0);
+      await _tts.setVolume(1.0);
+      final voices = await _tts.getVoices;
+      if (voices is List) {
+        _availableVoices = voices;
+        _chooseDefaultVoices();
+      }
     } catch (_) {}
+    try {
+      _firebaseReady = Firebase.apps.isNotEmpty;
+    } catch (_) {
+      _firebaseReady = false;
+    }
+    if (mounted) setState(() {});
   }
 
-  Future<File?> _pickFile(FileType type) async {
-    try {
-      final result = await FilePicker.platform.pickFiles(
-        type: type,
-        allowMultiple: false,
-        withData: false,
-      );
-      if (result == null || result.files.isEmpty) return null;
-      final path = result.files.single.path;
-      if (path == null) throw Exception('فائل کا راستہ نہیں ملا۔');
-      final file = File(path);
-      if (!await file.exists()) throw Exception('منتخب فائل دستیاب نہیں۔');
-      return file;
-    } catch (e) {
-      if (mounted) setState(() => status = 'فائل منتخب کرنے میں مسئلہ: $e');
+  void _chooseDefaultVoices() {
+    Map<String, dynamic>? findVoice(List<String> languageStarts, List<String> genderWords) {
+      for (final raw in _availableVoices) {
+        if (raw is! Map) continue;
+        final voice = Map<String, dynamic>.from(raw);
+        final locale = (voice['locale'] ?? '').toString().toLowerCase();
+        final name = (voice['name'] ?? '').toString().toLowerCase();
+        if (languageStarts.any((prefix) => locale.startsWith(prefix)) &&
+            (genderWords.isEmpty || genderWords.any((word) => name.contains(word)))) {
+          return voice;
+        }
+      }
+      for (final raw in _availableVoices) {
+        if (raw is Map) {
+          final voice = Map<String, dynamic>.from(raw);
+          final locale = (voice['locale'] ?? '').toString().toLowerCase();
+          if (languageStarts.any((prefix) => locale.startsWith(prefix))) return voice;
+        }
+      }
       return null;
     }
-  }
 
-  Future<void> chooseVideo() async {
-    final file = await _pickFile(FileType.video);
-    if (file == null || !mounted) return;
-
-    setState(() {
-      selectedVideo = file;
-      exportedVideo = null;
-      scriptController.clear();
-      status = 'نئی ویڈیو منتخب ہوگئی۔ اب AI Analysis دبائیں۔';
-    });
-  }
-
-  Future<void> chooseOwnVoice() async {
-    final file = await _pickFile(FileType.audio);
-    if (file == null || !mounted) return;
-    setState(() {
-      ownVoiceFile = file;
-      useOwnVoice = true;
-      status = 'آپ کی اپنی آواز منتخب ہوگئی۔';
-    });
-  }
-
-  Future<void> analyzeVideo() async {
-    final video = selectedVideo;
-    if (video == null) {
-      setState(() => status = 'پہلے Gallery سے ویڈیو منتخب کریں۔');
-      return;
-    }
-    if (analyzing) return;
-
-    setState(() {
-      analyzing = true;
-      scriptController.clear();
-      status = 'منتخب ویڈیو کا AI تجزیہ ہو رہا ہے۔۔۔';
-    });
-
-    try {
-      if (!await video.exists()) {
-        throw Exception('منتخب ویڈیو اب دستیاب نہیں۔ دوبارہ منتخب کریں۔');
-      }
-
-      final length = await video.length();
-      if (length > 14 * 1024 * 1024) {
-        throw Exception('Gemini کے اس طریقے کے لیے ویڈیو 14 MB سے چھوٹی رکھیں۔');
-      }
-      if (length == 0) throw Exception('ویڈیو فائل خالی ہے۔');
-
-      final bytes = await video.readAsBytes();
-      final path = video.path.toLowerCase();
-      final mime = path.endsWith('.mov')
-          ? 'video/quicktime'
-          : path.endsWith('.webm')
-              ? 'video/webm'
-              : path.endsWith('.avi')
-                  ? 'video/x-msvideo'
-                  : 'video/mp4';
-
-      final model = FirebaseAI.googleAI()
-          .generativeModel(model: 'gemini-3.5-flash-lite');
-
-      final prompt = '''
-Watch and analyze the supplied video carefully.
-Write a fresh, original narration based on what is visibly happening.
-Language: $language.
-Do not copy or transcribe the original audio or dialogue.
-Describe the actual visible events; do not invent people, actions, places,
-or facts that are not supported by the video.
-Write a natural voice-over script suitable for this footage, around
-45 to 75 seconds. Return only the script, without headings or explanations.
-''';
-
-      final response = await model.generateContent([
-        Content.multi([
-          TextPart(prompt),
-          InlineDataPart(mime, bytes),
-        ]),
-      ]).timeout(const Duration(seconds: 150));
-
-      final generated = response.text?.trim() ?? '';
-      if (generated.isEmpty) {
-        throw Exception('AI اسکرپٹ تیار نہیں کر سکا۔ دوبارہ کوشش کریں۔');
-      }
-
-      if (!mounted) return;
-      setState(() {
-        scriptController.text = generated;
-        status = 'تجزیہ مکمل ہوگیا۔ اسکرپٹ نیچے موجود ہے؛ آپ اسے تبدیل کر سکتے ہیں۔';
-      });
-    } catch (e) {
-      if (mounted) setState(() => status = 'تجزیے میں مسئلہ: $e');
-    } finally {
-      if (mounted) setState(() => analyzing = false);
-    }
-  }
-
-  Future<void> previewVoice() async {
-    final text = scriptController.text.trim();
-    if (text.isEmpty) {
-      setState(() => status = 'پہلے اسکرپٹ تیار کریں یا لکھیں۔');
-      return;
-    }
-    try {
-      await tts.stop();
-      await tts.setLanguage(languages[language]!);
-      await tts.setSpeechRate(0.48);
-      await tts.speak(text);
-      if (mounted) setState(() => status = 'اسکرپٹ کی آواز سنائی جا رہی ہے۔');
-    } catch (e) {
-      if (mounted) setState(() => status = 'آواز چلانے میں مسئلہ: $e');
-    }
-  }
-
-  String _quotePath(String path) => '"${path.replaceAll('"', r'\"')}"';
-
-  Future<File> _makeTtsFile(String narration, String path) async {
-    await tts.stop();
-    await tts.setLanguage(languages[language]!);
-    await tts.setSpeechRate(0.48);
-    await tts.setVolume(1.0);
-    await tts.awaitSynthCompletion(true);
-
-    final file = File(path);
-    if (await file.exists()) await file.delete();
-
-    final result = await tts.synthesizeToFile(narration, path, true);
-    if (result == false) {
-      throw Exception('فون کا TTS انجن آڈیو فائل نہیں بنا سکا۔');
-    }
-
-    int previousSize = -1;
-    int stableCount = 0;
-    for (int i = 0; i < 50; i++) {
-      await Future.delayed(const Duration(milliseconds: 400));
-      if (await file.exists()) {
-        final size = await file.length();
-        if (size > 1000 && size == previousSize) {
-          stableCount++;
-          if (stableCount >= 3) return file;
-        } else {
-          stableCount = 0;
-        }
-        previousSize = size;
-      }
-    }
-
-    if (!await file.exists() || await file.length() <= 1000) {
-      throw Exception(
-        'آواز کی فائل نہیں بنی۔ فون کی Text-to-Speech settings میں منتخب زبان کی آواز انسٹال کریں۔',
-      );
-    }
-    return file;
-  }
-
-  Future<void> createVideo() async {
-    if (rendering) return;
-
-    final video = selectedVideo;
-    final narration = scriptController.text.trim();
-
-    if (video == null) {
-      setState(() => status = 'پہلے Gallery سے ویڈیو منتخب کریں۔');
-      return;
-    }
-    if (narration.isEmpty) {
-      setState(() => status = 'پہلے AI سے اسکرپٹ بنائیں یا خود لکھیں۔');
-      return;
-    }
-    if (!await video.exists()) {
-      setState(() => status = 'منتخب ویڈیو دستیاب نہیں۔ دوبارہ منتخب کریں۔');
-      return;
-    }
-    if (useOwnVoice && (ownVoiceFile == null || !await ownVoiceFile!.exists())) {
-      setState(() => status = 'اپنی آواز کی فائل دوبارہ منتخب کریں۔');
-      return;
-    }
-
-    setState(() {
-      rendering = true;
-      exportedVideo = null;
-      status = 'اسی منتخب ویڈیو پر وائس اوور لگائی جا رہی ہے۔۔۔';
-    });
-
-    try {
-      final directory = await getExternalStorageDirectory();
-      if (directory == null) throw Exception('فون کی اسٹوریج دستیاب نہیں۔');
-
-      final outputFolder = Directory('${directory.path}/AI-Video-Creator-Pro');
-      await outputFolder.create(recursive: true);
-
-      final stamp = DateTime.now().millisecondsSinceEpoch;
-      final audioFile = useOwnVoice
-          ? ownVoiceFile!
-          : await _makeTtsFile(
-              narration,
-              '${outputFolder.path}/voice_$stamp.wav',
-            );
-
-      final outputPath = '${outputFolder.path}/video_$stamp.mp4';
-
-      // The same selected video object is used for analysis and final rendering.
-      final command = StringBuffer();
-      command.write('-y -stream_loop -1 -i ${_quotePath(video.path)} ');
-      command.write('-i ${_quotePath(audioFile.path)} ');
-      command.write(
-        '-map 0:v:0 -map 1:a:0 '
-        '-vf "scale=1920:1080:force_original_aspect_ratio=decrease,'
-        'pad=1920:1080:(ow-iw)/2:(oh-ih)/2,setsar=1" '
-        '-r 30 -c:v mpeg4 -q:v 3 -pix_fmt yuv420p '
-        '-c:a aac -b:a 192k -shortest -movflags +faststart '
-        '${_quotePath(outputPath)}',
-      );
-
-      final session = await FFmpegKit.execute(command.toString());
-      final returnCode = await session.getReturnCode();
-
-      if (!ReturnCode.isSuccess(returnCode)) {
-        final logs = await session.getLogs();
-        final details = logs
-            .map((entry) => entry.getMessage())
-            .whereType<String>()
-            .join('\n');
-        throw Exception('FFmpeg ویڈیو نہیں بنا سکا: $details');
-      }
-
-      final output = File(outputPath);
-      if (!await output.exists() || await output.length() == 0) {
-        throw Exception('MP4 فائل تیار نہیں ہوئی۔');
-      }
-
-      String galleryStatus;
-      try {
-        await FileSaver.instance.saveToGallery(
-          name: 'AI_Video_$stamp',
-          file: output,
-          fileExtension: 'mp4',
-          mimeType: MimeType.mp4Video,
-          album: 'AI Video Creator Pro',
-        );
-        galleryStatus = 'ویڈیو Gallery میں بھی محفوظ ہوگئی۔';
-      } catch (e) {
-        galleryStatus = 'ویڈیو بنی ہے لیکن Gallery میں محفوظ کرنے میں مسئلہ: $e';
-      }
-
-      if (mounted) {
-        setState(() {
-          exportedVideo = output;
-          status = 'ویڈیو کامیابی سے تیار ہوگئی۔ $galleryStatus';
-        });
-      }
-    } catch (e) {
-      if (mounted) setState(() => status = 'ویڈیو بنانے میں مسئلہ: $e');
-    } finally {
-      if (mounted) setState(() => rendering = false);
-    }
-  }
-
-  Widget _actionButton(
-    String label,
-    VoidCallback? onPressed, {
-    bool loading = false,
-    IconData icon = Icons.play_arrow,
-  }) {
-    return SizedBox(
-      width: double.infinity,
-      child: ElevatedButton.icon(
-        onPressed: loading ? null : onPressed,
-        icon: loading
-            ? const SizedBox(
-                width: 18,
-                height: 18,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              )
-            : Icon(icon),
-        label: Text(label),
-      ),
-    );
-  }
-
-  Widget _heading(String title) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Text(
-        title,
-        style: const TextStyle(fontSize: 19, fontWeight: FontWeight.bold),
-      ),
-    );
+    _maleVoice = findVoice(['ur', 'hi', 'en'], ['male', 'man']);
+    _femaleVoice = findVoice(['ur', 'hi', 'en'], ['female', 'woman']);
+    _narratorVoice = _femaleVoice ?? _maleVoice;
   }
 
   @override
   void dispose() {
-    tts.stop();
-    scriptController.dispose();
+    _scriptController.dispose();
+    _tts.stop();
     super.dispose();
+  }
+
+  Future<void> _pickVideo() async {
+    try {
+      final result = await FilePicker.platform.pickFiles(
+        type: FileType.video,
+        allowMultiple: false,
+        withData: false,
+      );
+      if (result == null || result.files.single.path == null) return;
+      setState(() {
+        _selectedVideo = File(result.files.single.path!);
+        _scriptController.clear();
+        _status = 'ویڈیو منتخب ہوگئی۔ اب کہانی تیار کریں۔';
+      });
+    } catch (e) {
+      _showError('ویڈیو منتخب نہیں ہو سکی: $e');
+    }
+  }
+
+  Future<void> _makeScript() async {
+    if (_selectedVideo == null) {
+      _showError('پہلے گیلری سے ویڈیو منتخب کریں۔');
+      return;
+    }
+    if (!_firebaseReady) {
+      _showError('Firebase تیار نہیں۔ Firebase کی Android سیٹنگز چیک کریں۔');
+      return;
+    }
+
+    setState(() {
+      _busy = true;
+      _status = 'AI ویڈیو کا تجزیہ کرکے مکالمے تیار کر رہا ہے...';
+    });
+
+    try {
+      if (await _selectedVideo!.length() > 14 * 1024 * 1024) {
+        throw Exception('ویڈیو 14 MB سے بڑی ہے۔ براہِ کرم چھوٹی ویڈیو منتخب کریں۔');
+      }
+      final bytes = await _selectedVideo!.readAsBytes();
+      final extension = _selectedVideo!.path.split('.').last.toLowerCase();
+      final mimeType = extension == 'mov'
+          ? 'video/quicktime'
+          : extension == 'webm'
+              ? 'video/webm'
+              : 'video/mp4';
+
+      final model = FirebaseAI.googleAI().generativeModel(model: 'gemini-2.5-flash');
+      const prompt = '''
+اس ویڈیو کو دیکھ کر اردو میں ایک مختصر مگر دلچسپ کہانی لکھیں۔
+صرف ویڈیو میں نظر آنے والے واقعات بیان کریں، کوئی نیا واقعہ یا کردار اپنی طرف سے نہ گھڑیں۔
+کہانی کو الگ الگ مکالموں میں تقسیم کریں۔ کردار دستیاب نہ ہوں تو راوی استعمال کریں۔
+ہر مکالمے کے لیے speaker ان میں سے ایک رکھیں: "راوی"، "مرد"، "عورت" یا "کردار 1"۔
+جواب صرف درست JSON میں دیں، اس فارمیٹ میں:
+{"dialogues":[{"speaker":"راوی","text":"یہاں مکالمہ"}]}
+کم از کم 5 اور زیادہ سے زیادہ 18 مکالمے بنائیں۔ ہر مکالمہ مختصر اور بول چال کی اردو میں ہو۔
+''';
+
+      final response = await model.generateContent([
+        Content.multi([InlineDataPart(mimeType, bytes), TextPart(prompt)]),
+      ]);
+      final jsonText = _extractJson(response.text ?? '');
+      final decoded = jsonDecode(jsonText) as Map<String, dynamic>;
+      final list = decoded['dialogues'] as List<dynamic>? ?? [];
+      final lines = list
+          .whereType<Map>()
+          .map((item) => DialogueLine.fromJson(Map<String, dynamic>.from(item)))
+          .where((line) => line.text.trim().isNotEmpty)
+          .toList();
+
+      if (lines.isEmpty) throw Exception('AI نے مکالمے تیار نہیں کیے۔ دوبارہ کوشش کریں۔');
+      setState(() {
+        _scriptController.text = lines
+            .map((line) => '${line.speaker}: ${line.text}')
+            .join('\n\n');
+        _status = 'کہانی تیار ہوگئی۔ آپ مکالموں میں ترمیم بھی کر سکتے ہیں۔';
+      });
+    } catch (e) {
+      _showError('اسکرپٹ تیار نہیں ہو سکا: $e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  String _extractJson(String value) {
+    var text = value.trim();
+    if (text.startsWith('```')) {
+      text = text.replaceFirst(RegExp(r'^```(?:json)?\s*'), '');
+      text = text.replaceFirst(RegExp(r'\s*```$'), '');
+    }
+    final start = text.indexOf('{');
+    final end = text.lastIndexOf('}');
+    if (start >= 0 && end > start) return text.substring(start, end + 1);
+    return text;
+  }
+
+  List<DialogueLine> _readEditedDialogues() {
+    final result = <DialogueLine>[];
+    for (final block in _scriptController.text.split(RegExp(r'\n\s*\n'))) {
+      final line = block.trim();
+      if (line.isEmpty) continue;
+      final colon = line.indexOf(':');
+      if (colon > 0) {
+        result.add(DialogueLine(
+          speaker: line.substring(0, colon).trim(),
+          text: line.substring(colon + 1).trim(),
+        ));
+      } else {
+        result.add(DialogueLine(speaker: 'راوی', text: line));
+      }
+    }
+    return result;
+  }
+
+  Map<String, dynamic>? _voiceFor(String speaker) {
+    final value = speaker.toLowerCase();
+    if (value.contains('عورت') || value.contains('female')) {
+      return _femaleVoice ?? _narratorVoice;
+    }
+    if (value.contains('مرد') || value.contains('male')) {
+      return _maleVoice ?? _narratorVoice;
+    }
+    return _narratorVoice ?? _femaleVoice ?? _maleVoice;
+  }
+
+  Future<void> _speakDialogues() async {
+    final lines = _readEditedDialogues();
+    if (lines.isEmpty) {
+      _showError('پہلے کہانی تیار کریں یا مکالمے لکھیں۔');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _status = 'کرداروں کے مکالمے سنائے جا رہے ہیں...';
+    });
+    try {
+      for (final line in lines) {
+        final voice = _voiceFor(line.speaker);
+        if (voice != null) {
+          await _tts.setVoice({
+            'name': voice['name'].toString(),
+            'locale': voice['locale'].toString(),
+          });
+        }
+        await _tts.speak('${line.speaker}۔ ${line.text}');
+        await Future<void>.delayed(const Duration(milliseconds: 1800));
+      }
+      if (mounted) setState(() => _status = 'مکالمے سنانے مکمل ہوگئے۔');
+    } catch (e) {
+      _showError('آواز چلانے میں مسئلہ: $e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _previewVoice(String speaker) async {
+    try {
+      final voice = _voiceFor(speaker);
+      if (voice != null) {
+        await _tts.setVoice({
+          'name': voice['name'].toString(),
+          'locale': voice['locale'].toString(),
+        });
+      }
+      await _tts.speak('السلام علیکم، یہ $speaker کی آواز کا نمونہ ہے۔');
+    } catch (e) {
+      _showError('آواز کا نمونہ نہیں چل سکا: $e');
+    }
+  }
+
+  Future<void> _createVideo() async {
+    if (_selectedVideo == null) {
+      _showError('پہلے ویڈیو منتخب کریں۔');
+      return;
+    }
+    final lines = _readEditedDialogues();
+    if (lines.isEmpty) {
+      _showError('پہلے کہانی اور مکالمے تیار کریں۔');
+      return;
+    }
+
+    setState(() {
+      _busy = true;
+      _status = 'ویڈیو تیار کی جا رہی ہے...';
+    });
+
+    try {
+      final directory = await getTemporaryDirectory();
+      final stamp = DateTime.now().millisecondsSinceEpoch;
+      final audioFile = File('${directory.path}/ai_dialogue_$stamp.wav');
+      final outputFile = File('${directory.path}/ai_video_$stamp.mp4');
+      final fullText = lines.map((line) => '${line.speaker}۔ ${line.text}').join('۔ ');
+
+      final selectedVoice = _narratorVoice ?? _femaleVoice ?? _maleVoice;
+      if (selectedVoice != null) {
+        await _tts.setVoice({
+          'name': selectedVoice['name'].toString(),
+          'locale': selectedVoice['locale'].toString(),
+        });
+      }
+
+      await _tts.synthesizeToFile(fullText, audioFile.path, true);
+      if (!await audioFile.exists() || await audioFile.length() == 0) {
+        throw Exception('فون آڈیو فائل نہیں بنا سکا۔ فون کی Text-to-speech زبان انسٹال کریں۔');
+      }
+
+      final videoPath = _selectedVideo!.path.replaceAll('"', r'\"');
+      final audioPath = audioFile.path.replaceAll('"', r'\"');
+      final outPath = outputFile.path.replaceAll('"', r'\"');
+      final command = '-y -i "$videoPath" -i "$audioPath" '
+          '-map 0:v:0 -map 1:a:0 -c:v libx264 -preset veryfast '
+          '-pix_fmt yuv420p -c:a aac -b:a 192k -shortest "$outPath"';
+
+      final session = await FFmpegKit.execute(command);
+      final returnCode = await session.getReturnCode();
+      if (!ReturnCode.isSuccess(returnCode) || !await outputFile.exists()) {
+        throw Exception('ویڈیو رینڈر نہیں ہوئی۔ براہِ کرم دوبارہ کوشش کریں۔');
+      }
+
+      final savedPath = await FileSaver.instance.saveFile(
+        name: 'AI_Video_$stamp',
+        file: await outputFile.readAsBytes(),
+        mimeType: MimeType.mp4Video,
+      );
+      if (mounted) {
+        setState(() => _status = 'ویڈیو تیار اور محفوظ ہوگئی: $savedPath');
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('ویڈیو تیار اور محفوظ ہوگئی۔')),
+        );
+      }
+    } catch (e) {
+      _showError('ویڈیو نہیں بن سکی: $e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  void _showError(String message) {
+    if (!mounted) return;
+    setState(() => _status = message);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message), duration: const Duration(seconds: 5)),
+    );
+  }
+
+  Widget _actionButton({
+    required String text,
+    required IconData icon,
+    required VoidCallback? onPressed,
+    bool filled = false,
+  }) {
+    return SizedBox(
+      width: double.infinity,
+      child: filled
+          ? FilledButton.icon(
+              onPressed: _busy ? null : onPressed,
+              icon: Icon(icon),
+              label: Text(text),
+            )
+          : OutlinedButton.icon(
+              onPressed: _busy ? null : onPressed,
+              icon: Icon(icon),
+              label: Text(text),
+            ),
+    );
+  }
+
+  Widget _voiceCard(String title, String speaker, Map<String, dynamic>? voice) {
+    final name = voice == null
+        ? 'فون کی ڈیفالٹ آواز'
+        : '${voice['name'] ?? 'آواز'} (${voice['locale'] ?? ''})';
+    return Card(
+      child: ListTile(
+        leading: const Icon(Icons.record_voice_over),
+        title: Text(title),
+        subtitle: Text(name, maxLines: 2, overflow: TextOverflow.ellipsis),
+        trailing: IconButton(
+          tooltip: 'آواز سنیں',
+          onPressed: _busy ? null : () => _previewVoice(speaker),
+          icon: const Icon(Icons.play_circle_outline),
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('AI Video Creator Pro'),
-        centerTitle: true,
-      ),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          _heading('1. اپنی ویڈیو منتخب کریں'),
-          _actionButton(
-            'Gallery سے ویڈیو منتخب کریں',
-            chooseVideo,
-            icon: Icons.video_library,
-          ),
-          if (selectedVideo != null) ...[
-            const SizedBox(height: 8),
+      appBar: AppBar(title: const Text('AI Video Creator Pro'), centerTitle: true),
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
             Card(
-              child: ListTile(
-                leading: const Icon(Icons.video_file),
-                title: Text(
-                  selectedVideo!.path.split('/').last,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                subtitle: const Text(
-                  'یہی ویڈیو AI Analysis اور Final Video دونوں میں استعمال ہوگی۔',
-                ),
-                trailing: IconButton(
-                  tooltip: 'دوسری ویڈیو منتخب کریں',
-                  icon: const Icon(Icons.refresh),
-                  onPressed: chooseVideo,
+              color: Theme.of(context).colorScheme.primaryContainer,
+              child: const Padding(
+                padding: EdgeInsets.all(14),
+                child: Text(
+                  'اپنی ویڈیو منتخب کریں، AI سے کہانی اور الگ الگ کرداروں کے مکالمے بنوائیں، پھر آواز کے ساتھ ویڈیو تیار کریں۔',
+                  textAlign: TextAlign.center,
                 ),
               ),
             ),
-          ],
-          const Divider(height: 30),
-          _heading('2. AI سے ویڈیو کا تجزیہ اور اسکرپٹ'),
-          _actionButton(
-            'AI Analysis شروع کریں',
-            analyzeVideo,
-            loading: analyzing,
-            icon: Icons.auto_awesome,
-          ),
-          const Divider(height: 30),
-          _heading('3. ویڈیو کی زبان'),
-          DropdownButtonFormField<String>(
-            value: language,
-            decoration: const InputDecoration(
-              border: OutlineInputBorder(),
-              labelText: 'اسکرپٹ اور AI آواز کی زبان',
-            ),
-            items: languages.keys
-                .map((name) => DropdownMenuItem(
-                      value: name,
-                      child: Text(name),
-                    ))
-                .toList(),
-            onChanged: (value) {
-              if (value != null) setState(() => language = value);
-            },
-          ),
-          const SizedBox(height: 20),
-          _heading('4. اسکرپٹ — آپ اسے تبدیل بھی کر سکتے ہیں'),
-          TextField(
-            controller: scriptController,
-            minLines: 6,
-            maxLines: 14,
-            decoration: const InputDecoration(
-              hintText: 'AI کا تیار کردہ اسکرپٹ یہاں آئے گا۔۔۔',
-              border: OutlineInputBorder(),
-              alignLabelWithHint: true,
-            ),
-          ),
-          const SizedBox(height: 8),
-          _actionButton(
-            'اسکرپٹ کی آواز سنیں',
-            previewVoice,
-            loading: speaking,
-            icon: Icons.volume_up,
-          ),
-          const Divider(height: 30),
-          _heading('5. وائس اوور منتخب کریں'),
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('اپنی ریکارڈ کی ہوئی آواز استعمال کریں'),
-            subtitle: const Text(
-              'بند رکھنے پر فون کی Text-to-Speech آواز استعمال ہوگی۔',
-            ),
-            value: useOwnVoice,
-            onChanged: (value) => setState(() => useOwnVoice = value),
-          ),
-          if (useOwnVoice) ...[
-            _actionButton(
-              'اپنی آواز کی آڈیو فائل منتخب کریں',
-              chooseOwnVoice,
-              icon: Icons.audio_file,
-            ),
-            if (ownVoiceFile != null)
-              Text('منتخب آواز: ${ownVoiceFile!.path.split('/').last}'),
-          ],
-          const Divider(height: 30),
-          _heading('6. ویڈیو بنائیں اور Gallery میں محفوظ کریں'),
-          _actionButton(
-            'Final MP4 ویڈیو تیار کریں',
-            createVideo,
-            loading: rendering,
-            icon: Icons.movie_creation,
-          ),
-          if (exportedVideo != null) ...[
             const SizedBox(height: 12),
-            const Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(Icons.check_circle, color: Colors.green),
-                SizedBox(width: 8),
-                Text('ویڈیو تیار ہوگئی۔'),
-              ],
+            _actionButton(
+              text: 'گیلری سے ویڈیو منتخب کریں',
+              icon: Icons.video_library,
+              onPressed: _pickVideo,
+              filled: true,
             ),
-            SelectableText(exportedVideo!.path),
+            if (_selectedVideo != null)
+              ListTile(
+                leading: const Icon(Icons.movie),
+                title: Text(
+                  _selectedVideo!.path.split(Platform.pathSeparator).last,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                subtitle: const Text('منتخب ویڈیو'),
+              ),
+            const SizedBox(height: 8),
+            _actionButton(
+              text: 'AI سے کہانی اور مکالمے تیار کریں',
+              icon: Icons.auto_awesome,
+              onPressed: _makeScript,
+              filled: true,
+            ),
+            const SizedBox(height: 16),
+            const Text(
+              'کہانی اور مکالمے (آپ خود بھی ترمیم کر سکتے ہیں)',
+              style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _scriptController,
+              minLines: 8,
+              maxLines: 18,
+              decoration: const InputDecoration(
+                border: OutlineInputBorder(),
+                hintText: 'راوی: کہانی یہاں آئے گی۔\n\nمرد: اپنا مکالمہ یہاں لکھیں۔\n\nعورت: اپنا مکالمہ یہاں لکھیں۔',
+                alignLabelWithHint: true,
+              ),
+            ),
+            const SizedBox(height: 12),
+            const Text(
+              'کرداروں کی آوازیں',
+              style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
+            ),
+            _voiceCard('راوی کی آواز', 'راوی', _narratorVoice),
+            _voiceCard('مرد کردار کی آواز', 'مرد', _maleVoice),
+            _voiceCard('عورت کردار کی آواز', 'عورت', _femaleVoice),
+            const SizedBox(height: 8),
+            _actionButton(
+              text: 'تمام مکالمے سنیں',
+              icon: Icons.headphones,
+              onPressed: _speakDialogues,
+            ),
+            const SizedBox(height: 8),
+            _actionButton(
+              text: 'ویڈیو تیار کریں اور محفوظ کریں',
+              icon: Icons.video_file,
+              onPressed: _createVideo,
+              filled: true,
+            ),
+            const SizedBox(height: 16),
+            if (_busy) const LinearProgressIndicator(),
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Icon(Icons.info_outline),
+                    const SizedBox(width: 10),
+                    Expanded(child: Text(_status)),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            const Text(
+              'اہم وضاحت: یہ ورژن اصل منتخب ویڈیو پر مکالموں کی آواز لگاتا ہے۔ یہ ابھی نئے AI مناظر یا حقیقی ہونٹوں کی حرکت (Lip-sync) پیدا نہیں کرتا۔ فون میں دستیاب آوازیں اور زبانیں Android کی Text-to-speech سہولت پر منحصر ہیں۔',
+              style: TextStyle(fontSize: 12, color: Colors.grey),
+            ),
           ],
-          const SizedBox(height: 20),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(14),
-              child: Text('اسٹیٹس:\n$status'),
-            ),
-          ),
-          const SizedBox(height: 16),
-          const Text(
-            'اہم نوٹ: AI Analysis کے لیے انٹرنیٹ اور Firebase AI کی درست configuration ضروری ہے۔ '
-            'اس ورژن میں منتخب ویڈیو ہی Final Video کا visual footage رہے گی؛ AI اسکرپٹ اور وائس اوور بنائے گا۔ '
-            'یہ ورژن خود سے نئے مناظر یا کرداروں کی lip-sync ویڈیو generate نہیں کرتا۔ '
-            'اپنی آواز استعمال کرنے پر منتخب آڈیو فائل ویڈیو میں لگے گی۔',
-            style: TextStyle(color: Colors.grey, fontSize: 13),
-          ),
-        ],
+        ),
       ),
     );
   }
