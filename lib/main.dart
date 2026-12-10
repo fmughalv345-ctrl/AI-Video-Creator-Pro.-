@@ -409,7 +409,7 @@ try {
     name: 'AI_Video_${DateTime.now().millisecondsSinceEpoch}',
     file: output,
     fileExtension: 'mp4',
-    mimeType: MimeType.mp4,
+    mimeType: MimeType.mp4Video,
     album: 'AI Video Creator Pro',
   );
   galleryMessage = 'Gallery میں بھی محفوظ ہوگئی!';
