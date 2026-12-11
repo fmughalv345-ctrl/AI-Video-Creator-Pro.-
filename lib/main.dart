@@ -472,12 +472,14 @@ try {
         throw Exception('آؤٹ پٹ فائل نہیں ملی۔');
       }
 
-      await FileSaver.instance.saveFile(
-        name: 'AI_Created_Video',
-        bytes: await resultFile.readAsBytes(),
-        ext: 'mp4',
-        mimeType: MimeType.mp4,
-      );
+      await FileSaver.instance.saveToGallery(
+  name: 'AI_Created_Video',
+  bytes: await resultFile.readAsBytes(),
+  fileExtension: 'mp4',
+  mimeType: MimeType.custom,
+  customMimeType: 'video/mp4',
+  album: 'AI Video Creator Pro',
+     );
 
       status = 'ویڈیو محفوظ ہوگئی۔';
     } catch (e) {
